@@ -9,6 +9,20 @@ Answer two questions with the same set of sensors. How long could the house run 
 
 ![Battery Forecast with simulated readings](docs/preview.png)
 
+## Dashboard card
+
+![Battery Forecast live preview with sample readings](docs/card.png)
+
+1. In Home Assistant Marketplace or HACS, add the custom repository **https://github.com/artemiuss/ha-battery-forecast** under dashboard resources (Dashboard in HACS). Install the latest release and reload the browser. For a manual install, download [ha-battery-forecast.js](https://github.com/artemiuss/ha-battery-forecast/releases/latest/download/ha-battery-forecast.js) into config/www and register **/local/ha-battery-forecast.js** as a JavaScript module. Use just one installation method.
+2. Edit the dashboard, choose **Add card** and find **Battery Forecast**. The card type is **custom:ha-battery-forecast**.
+3. Review the suggested entities. **Detect sensors** replaces the draft selections. Adjust the fields, click **Apply settings**, inspect the preview and save. An invalid draft cannot replace a working configuration through Apply.
+
+Select grid availability, battery percentage, shutdown reserve, battery power and house load from the same inverter. Review the example calibration. Power must use watts and charging must be negative. Use 0 minutes for live power. For other windows the card requests load history once per minute while open. It uses the time-weighted average when at least 90% of the window is covered. Otherwise it labels the live fallback.
+
+This standalone card calculates in the browser. Keep the package below for persistent sensors, grid transition tracking, BatteryTray and Android widgets.
+
+To roll back, remove this card from the view and uninstall its resource. The YAML examples are independent.
+
 ## Offline setup
 
 [Download setup.html](https://github.com/artemiuss/ha-battery-forecast/releases/latest/download/setup.html) from the latest release and verify its checksum. Open the downloaded file in a recent desktop browser. It works offline, requires no token and makes no changes to Home Assistant. Save the output before closing the tab.
@@ -17,7 +31,7 @@ Enter your five source entities and check the calibration. Download the package,
 
 ![Offline setup with example sensors](docs/setup.png)
 
-## Install
+## Install the YAML examples
 
 1. Back up your configuration. Download [battery_forecast.yaml](battery_forecast.yaml) into `config/packages/`. Use a new installation or resolve existing helpers with the same names first.
 2. Merge this into the existing Home Assistant configuration. Keep a single `homeassistant` block. Skip this step if packages are already enabled.

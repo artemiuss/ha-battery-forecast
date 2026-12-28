@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0
+
+- Install a dashboard card through Marketplace or HACS as a custom repository.
+- Discover compatible sensors, review assignments and validate in the dashboard editor.
+- Run browser tests for the card, editor, rejected inputs and unavailable states.
+
+[Compare with v0.3.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.3.0...v0.4.0)
+
 ## v0.3.0
 
 - Set inverter IDs and calibration once for the package, dashboard and Android template.
