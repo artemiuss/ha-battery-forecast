@@ -138,10 +138,15 @@
     getCardSize() { return 5; }
     constructor() { super(); this.attachShadow({mode:"open"}); }
     connectedCallback() { this.render(); }
-    disconnectedCallback() { clearTimeout(this.timer); this.pending = this.history = null; }
-    setConfig(config) {
+    resetHistory() {
       clearTimeout(this.timer);
-      this.pending = this.history = this.graph = null;
+      clearTimeout(this.recheck);
+      this.calibration = this.calibrating = null;
+      this.pending = this.history = null;
+    }
+    disconnectedCallback() { this.resetHistory(); }
+    setConfig(config) {
+      this.resetHistory();
       this.config = config;
       this.render();
     }
@@ -211,6 +216,15 @@
     root.append(node("p","Select one inverter. Battery power must be negative while charging."));
     for (const [key,label,unit,domains] of fields) root.append(bind(c,key,label,byUnit(editor.ha,unit,domains)));
     root.append(bind(c,"minutes","Average load in minutes (0 uses live power)",windows));
+    const auto = node("input");
+    auto.type = "checkbox";
+    auto.checked = c.auto_calibrate === true;
+    auto.style.cssText = "width:auto;margin:0";
+    const label = node("label","Learn capacity and charge rate from 7 days of history");
+    label.className = "line";
+    label.prepend(auto);
+    auto.onchange = () => { c.auto_calibrate = auto.checked; editor.validate(); };
+    root.append(label);
     const more = node("details");
     more.append(node("summary","Battery capacity and calibration"));
     for (const [key,label] of settings) more.append(bind(c,key,label,null,true));
@@ -248,6 +262,92 @@
     card.timer = setTimeout(() => { card.history = null; card.render(); }, 60000);
     card.render();
   }
+  // Five-minute means represent the middle of each bucket. Integrate between
+  // those midpoints, ending the span on gaps, reversals and mixed power signs.
+  function estimate(stats, c) {
+    const watts = new Map((stats[c.power] || []).map(row => [row.start, row]));
+    const samples = {charge: [], discharge: []};
+    let run = null;
+    function finish() {
+      if (!run) return;
+      const points = Math.abs(run.last.soc - run.first.soc);
+      if (run.count >= 4 && points >= 10) samples[run.kind].push(run.wh / points);
+      run = null;
+    }
+    for (const row of stats[c.soc] || []) {
+      const p = watts.get(row.start);
+      const soc = row.mean;
+      const charge = p?.mean < -50 && p.max <= 0;
+      const discharge = p?.mean > 50 && p.min >= 0;
+      if (!p || ![row.start,soc,p.mean,p.min,p.max].every(Number.isFinite) ||
+          soc < 0 || soc > 100 || (!charge && !discharge) || (charge && soc >= c.knee)) {
+        finish();
+        continue;
+      }
+      const kind = charge ? "charge" : "discharge";
+      const point = {soc, time:row.start, power:Math.abs(p.mean)};
+      if (run && (run.kind !== kind || point.time - run.last.time !== 300000 ||
+          (charge ? run.last.soc - soc : soc - run.last.soc) > 0.1)) finish();
+      if (!run) run = {kind, first:point, last:point, wh:0, count:1};
+      else {
+        run.wh += (run.last.power + point.power) / 24;
+        run.count++;
+        run.last = point;
+      }
+    }
+    finish();
+    function robust(values, baseline) {
+      const acceptable = values.filter(n => n >= baseline * 0.65 && n <= baseline * 1.35);
+      const median = list => {
+        const sorted = [...list].sort((a,b) => a-b);
+        const i = Math.floor(sorted.length / 2);
+        return sorted.length % 2 ? sorted[i] : (sorted[i-1] + sorted[i]) / 2;
+      };
+      const center = median(acceptable);
+      const consistent = acceptable.filter(n => Math.abs(n - center) <= center * 0.15);
+      const enough = consistent.length >= 3 && consistent.length > values.length / 2;
+      return {value:enough ? median(consistent) : null, count:consistent.length};
+    }
+    return {
+      discharge:robust(samples.discharge, c.capacity_wh / 100),
+      charge:robust(samples.charge, c.wh_per_percent * c.correction)
+    };
+  }
+
+  async function calibrate(card, c) {
+    const request = card.calibrating = {};
+    await Promise.resolve();
+    let result;
+    try {
+      const stats = await card.ha.callWS({
+        type:"recorder/statistics_during_period",
+        start_time:new Date(Date.now() - 7 * 86400000).toISOString(),
+        statistic_ids:[c.soc,c.power], period:"5minute", types:["mean","min","max"], units:{power:"W"}
+      });
+      result = estimate(stats, c);
+    } catch {
+      result = {unavailable:true};
+    }
+    if (card.calibrating !== request) return;
+    card.calibrating = null;
+    card.calibration = result;
+    card.recheck = setTimeout(() => {
+      card.calibration = null;
+      card.render();
+    }, 3600000);
+    card.render();
+  }
+
+  function calibrationLabel(result) {
+    if (!result) return "Checking seven days of battery history…";
+    if (result.unavailable) return "History unavailable · using manual calibration";
+    const {discharge,charge} = result;
+    const capacity = discharge.value ? (discharge.value / 10).toFixed(2) + " kWh" : "manual capacity";
+    const rate = charge.value ? Math.round(charge.value) + " Wh/point" : "manual charge rate";
+    return "7 days · " + capacity + " · " + rate + " · " +
+      discharge.count + " discharge / " + charge.count + " charge spans";
+  }
+
   function duration(minutes) {
     const m = Math.round(minutes);
     return Math.floor(m / 60) + " h " + String(m % 60).padStart(2,"0") + " min";
@@ -259,6 +359,16 @@
     check(["on","off"].includes(grid), "Grid reading unavailable.");
     check([soc,reserve].every(v => v !== null && v >= 0 && v <= 100), "Check battery and reserve readings.");
     check(live !== null && live >= 0, "House load unavailable.");
+    if (c.auto_calibrate === true) {
+      if (!card.calibration && !card.calibrating) void calibrate(card,c);
+      const learned = card.calibration;
+      if (learned?.discharge?.value) c.capacity_wh = learned.discharge.value * 100;
+      if (learned?.charge?.value) {
+        // Measured input energy already includes charging losses.
+        c.wh_per_percent = learned.charge.value;
+        c.correction = 1;
+      }
+    }
     const minutes = Number(c.minutes ?? 15);
     if (minutes && !card.pending && !card.history) updateHistory(card, minutes);
     const avg = card.history?.watts;
@@ -275,6 +385,8 @@
         minutes ? "live load (no average yet)" : "live load"))));
     body.append(group("line",node("small","Time to full"),node("b",full === null ?
       (power === null ? "Unavailable" : "Not charging") : full === 0 ? "Full" : duration(full))));
+    if (c.auto_calibrate === true)
+      body.append(group("line",node("small",calibrationLabel(card.calibration))));
   }
 
   if (!customElements.get(type)) {

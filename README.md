@@ -9,6 +9,16 @@ Answer two questions with the same set of sensors. How long could the house run 
 
 ![Battery Forecast with simulated readings](docs/preview.png)
 
+## Automatic calibration in the dashboard card
+
+In the visual editor, review your manual battery settings, enable **Learn capacity and charge rate from 7 days of history**, then apply and save. The card shows which estimates are learned and how many consistent spans it found. It recalculates hourly while open. Disable the option to use your manual settings throughout.
+
+The card reads five-minute Recorder statistics for charge percentage and signed battery power. Both sensors need historical mean, minimum and maximum statistics. It integrates power between consecutive samples and compares watt-hours with the percentage change. Missing buckets, reversals and mixed charging and discharging break a span. Charge samples at or above the taper point are excluded.
+
+Each estimate needs at least three consistent spans of ten percentage points or more. The card excludes values over 35% from the manual baseline, keeps values within 15% of the median and requires a majority of all spans. It falls back independently for capacity and charging. The measured charge rate includes the correction factor. Loss multiplier, reserve and taper settings stay manual. The estimates only affect this card. No history or calibration data is written back to the inverter, YAML package or Windows app.
+
+![Automatic calibration with simulated history](docs/calibration.png)
+
 ## Dashboard card
 
 ![Battery Forecast live preview with sample readings](docs/card.png)

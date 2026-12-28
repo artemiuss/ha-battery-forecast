@@ -58,10 +58,59 @@ assert.equal(manifest.content_in_root,true);
       card.setConfig(config);
     });
     assert.match(await text(),/live load/);
-    await page.evaluate(() => document.body.append(editor));
+    await page.evaluate(() => {
+      window.learn = (cycles, options={}) => {
+        const soc = [], power = [];
+        let start = Date.now() - 86400000;
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          for (const sign of [1,-1]) {
+            const w = sign > 0 ? 1800 : -1920;
+            for (let i = 0; i <= 10; i++) {
+              const mean = w * (cycle === 3 ? 4 : 1);
+              soc.push({start,mean:sign > 0 ? 70-i : 60+i});
+              power.push({start,mean,min:mean,max:mean});
+              start += options.gap && i === 4 ? 600000 : 300000;
+            }
+          }
+        }
+        ha.callWS = async msg => {
+          if (msg.period !== "5minute" || msg.statistic_ids.length !== 2) throw Error("invalid request");
+          return {[config.soc]:soc,[config.power]:power};
+        };
+        card.setConfig({...config,auto_calibrate:true,minutes:"0"});
+      };
+      learn(4);
+    });
+    assert.match(await text(),/15.00 kWh · 160 Wh/);
+    assert.match(await text(),/3 discharge .* 3 charge/);
+    assert.match(await text(),/12 h 20 min/);
+    assert.match(await text(),/0 h 56 min/);
+    if (process.env.CALIBRATION_PNG) await page.locator(type).screenshot({path:process.env.CALIBRATION_PNG});
+    await page.evaluate(() => learn(2));
+    assert.match(await text(),/manual capacity · manual charge/);
+    assert.match(await text(),/1 h 01 min/);
+    await page.evaluate(() => learn(3,{gap:true}));
+    assert.match(await text(),/0 discharge .* 0 charge/);
+    await page.evaluate(() => {
+      ha.callWS = async () => { throw Error("Recorder unavailable"); };
+      card.setConfig({...config,auto_calibrate:true});
+    });
+    assert.match(await text(),/History unavailable/);
+    await page.evaluate(() => {
+      ha.callWS = () => new Promise(resolve => { window.complete = resolve; });
+      card.setConfig({...config,auto_calibrate:true});
+    });
+    await page.evaluate(() => {
+      card.setConfig(config);
+      complete({});
+      document.body.append(editor);
+    });
+    assert.doesNotMatch(await text(),/discharge|manual capacity/);
     const apply = page.getByRole("button",{name:"Apply settings"});
     assert(await apply.isEnabled());
+    await page.getByRole("checkbox").check();
     await apply.click();
+    assert.equal(await page.evaluate(() => result.auto_calibrate),true);
     assert.equal(await page.evaluate(() => result.type),"custom:" + type);
     await page.locator("select").first().selectOption("");
     assert(await apply.isDisabled());

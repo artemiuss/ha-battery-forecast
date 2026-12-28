@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0
+
+- Estimate battery capacity and effective charging rate from recent Home Assistant statistics.
+- Ignore gaps and outliers, retain manual fallback settings and show the sample counts.
+- Test missing history, interrupted sessions, stale responses and calibration math in Chromium.
+
+[Compare with v0.4.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.4.0...v0.5.0)
+
 ## v0.4.0
 
 - Install a dashboard card through Marketplace or HACS as a custom repository.
