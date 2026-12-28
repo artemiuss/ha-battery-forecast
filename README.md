@@ -2,7 +2,10 @@
 
 Answer two questions with the same set of sensors. How long could the house run if the grid failed now? How long until charging finishes?
 
-[Download v0.1.0](https://github.com/artemiuss/ha-battery-forecast/releases/tag/v0.1.0) · [MIT license](LICENSE)
+[![CI](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/artemiuss/ha-battery-forecast)](https://github.com/artemiuss/ha-battery-forecast/releases/latest)
+
+[Download the latest release](https://github.com/artemiuss/ha-battery-forecast/releases/latest) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ![Battery Forecast with simulated readings](docs/preview.png)
 
@@ -40,8 +43,18 @@ At 76% charge, 10% reserve, 720 W load and 3,800 W charging, expect about 12 h 2
 
 On one installation, 14 completed charges gave a mean absolute error of **7.6 minutes** and a maximum of **13.7 minutes**, sampled five minutes after grid restoration. Interrupted sessions were excluded. This small sample does not validate a full discharge or predict accuracy for other batteries.
 
+## Upgrade and rollback
+
+The packaged files match v0.1.0 byte for byte. Existing installations can keep their current configuration.
+
+Back up your package and dashboard YAML. Compare the new package with your installed copy and carry forward your entity IDs and calibration. Replace the file in place, check the configuration and restart Home Assistant. Compare the estimates with the example above. To revert, restore the previous package and card, validate and restart. Keep the original helper IDs.
+
+## Verification
+
+CI checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+
 ## Home Assistant Power
 
 [Battery Tray](https://github.com/artemiuss/ha-battery-tray) · **Battery Forecast** · [Grid Load Manager](https://github.com/artemiuss/ha-grid-load-manager) · [Power-Aware Updates](https://github.com/artemiuss/ha-power-aware-updates) · [Plug Monitoring](https://github.com/artemiuss/ha-plug-monitoring)
 
-[Browse the collection](https://github.com/artemiuss?tab=repositories&q=topic%3Aha-power-suite)
+[Browse the collection](https://github.com/search?q=user%3Aartemiuss+topic%3Aha-power-suite&type=repositories)

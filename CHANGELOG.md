@@ -1,0 +1,18 @@
+# Changelog
+
+## v0.2.0
+
+- Run checks against Home Assistant Core 2026.11.3 and 2026.12.3.
+- Test all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates.
+- Publish tested assets with SHA-256 checksums when a version tag passes CI.
+- Document upgrades, rollback, contributions and private security reporting.
+
+The packaged files match v0.1.0 byte for byte. Existing installations can keep their current configuration.
+
+[Compare with v0.1.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.1.0...v0.2.0)
+
+## v0.1.0
+
+Load windows, runtime and charge estimates, grid timestamps, a dashboard card and an Android widget template.
+
+[Initial release](https://github.com/artemiuss/ha-battery-forecast/releases/tag/v0.1.0)
