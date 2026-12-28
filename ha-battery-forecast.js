@@ -168,11 +168,11 @@
   }
 
   const fields = [
-    ["grid", "Grid availability", null, ["binary_sensor"], /(?:^|[._])(?:grid|mains)(?:_available|_presence|_connected|_power)?$/],
+    ["grid", "Grid availability", null, ["binary_sensor"], /(?:^|[._])(?:grid|mains)(?:_available|_presence|_connected|_power|_status|_online)?$/],
     ["soc", "Battery charge (%)", "%", ["sensor"], /(?:battery(?:_soc|_level|_charge)?|state_of_charge|soc)$/],
     ["reserve", "Shutdown reserve (%)", "%", ["number","input_number","sensor"], /(?:shutdown_soc|reserve(?:_soc)?|cutoff_soc|min_soc)$/],
-    ["power", "Battery power (W)", "W", ["sensor"], /battery_power$/],
-    ["load", "House load (W)", "W", ["sensor"], /(?:load|house|home)_power$/]
+    ["power", "Battery power (W)", "W", ["sensor"], /(?:battery_power|power_battery)$/],
+    ["load", "House load (W)", "W", ["sensor"], /(?:(?:load|house|home)(?:_active)?_power|house_consumption|power_load_consumed)$/]
   ];
   const settings = [
     ["capacity_wh", "Capacity (Wh)", 14400, 1, 1e8],
@@ -190,6 +190,11 @@
       const ids = byUnit(hass, unit, domains).filter(id => pattern.test(id) && !/shutdown|reserve|cutoff|min_soc/.test(key === "soc" ? id : ""));
       const preferred = ids.filter(id => id.includes("inverter"));
       out[key] = preferred.length === 1 ? preferred[0] : ids.length === 1 ? ids[0] : "";
+    }
+    // Avoid mixing battery measurements from two separate devices in a new draft.
+    const source = id => hass.entities?.[id]?.device_id;
+    if (source(out.soc) && source(out.power) && source(out.soc) !== source(out.power)) {
+      out.soc = out.power = "";
     }
     return out;
   }

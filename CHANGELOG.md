@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.1
+
+- Recognize additional GoodWe and Fronius naming patterns and leave conflicting battery sources for manual review.
+- Add browser compatibility tests, an installation checklist and HACS validation.
+
+[Compare with v0.6.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.6.0...v0.6.1)
+
 ## v0.6.0
 
 - Restrict the offline setup page to the scripts and styles bundled at build time. Measure browser function coverage and check narrow light and dark layouts.

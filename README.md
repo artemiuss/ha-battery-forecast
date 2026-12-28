@@ -1,15 +1,24 @@
 # Battery Forecast
 
-[Project catalog](https://artemiuss.github.io/ha-power-suite/)
+[Project catalog](https://artemiuss.github.io/ha-power-suite/) · [Installation diagnostics](https://github.com/artemiuss/ha-power-suite/blob/main/docs/diagnostics.md)
 
 Answer two questions with the same set of sensors. How long could the house run if the grid failed now? How long until charging finishes?
 
 [![CI](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml)
+[![HACS validation](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/hacs.yml)
 [![Release](https://img.shields.io/github/v/release/artemiuss/ha-battery-forecast)](https://github.com/artemiuss/ha-battery-forecast/releases/latest)
 
 [Download the latest release](https://github.com/artemiuss/ha-battery-forecast/releases/latest) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ![Battery Forecast with simulated readings](docs/preview.png)
+
+## Sensor compatibility
+
+Browser tests use synthetic profiles based on Home Assistant sensor conventions. These checks cover naming, units and mapping. Confirm readings on your own hardware.
+
+- **GoodWe ET** — use battery state of charge, battery power and house consumption. See the [GoodWe ET sensor definitions](https://github.com/marcelblijleven/goodwe/blob/master/goodwe/et.py).
+- **Fronius GEN24 with storage** — select battery state of charge, SolarNet power battery and **power load consumed**. The raw load can be negative. See the [Home Assistant GEN24 storage fixture](https://github.com/home-assistant/core/blob/2026.12.3/tests/components/fronius/snapshots/test_sensor.ambr).
+- Grid availability and reserve are separate inputs. Use a binary grid indicator and a percentage reserve, such as an input number. Convert kW to W first and verify that charging is negative. When battery charge and power belong to separate devices the editor leaves both blank. Select the pair manually after checking it.
 
 ## Automatic calibration in the dashboard card
 

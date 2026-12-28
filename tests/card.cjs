@@ -43,6 +43,48 @@ assert.equal(manifest.content_in_root,true);
     },type);
     const text = () => page.evaluate(() => card.shadowRoot.querySelector("ha-card").innerText);
     assert.equal(await page.evaluate(() => window.customCards[0].type),type);
+    const profiles = await page.evaluate(() => {
+      const states = {}, entities = {};
+      const add = (id, unit) => {
+        entities[id] = {device_id:"hybrid"};
+        states[id] = {state:"1",attributes:{unit_of_measurement:unit}};
+      };
+      add("binary_sensor.hybrid_grid_online");
+      add("sensor.hybrid_state_of_charge","%");
+      add("input_number.hybrid_min_soc","%");
+      add("sensor.hybrid_home_active_power","W");
+      add("sensor.hybrid_battery_power","W");
+      const discover = () => card.constructor.getStubConfig({states,entities});
+      const hybrid = discover();
+      entities["sensor.hybrid_battery_power"].device_id = "other";
+      const mixed = discover();
+      states["sensor.hybrid_home_active_power"].attributes.unit_of_measurement = "kW";
+      return [hybrid, mixed, discover()];
+    });
+    assert.deepEqual(profiles[0],{grid:"binary_sensor.hybrid_grid_online",soc:"sensor.hybrid_state_of_charge",
+      reserve:"input_number.hybrid_min_soc",load:"sensor.hybrid_home_active_power",power:"sensor.hybrid_battery_power"});
+    assert.equal(profiles[1].soc,"");
+    assert.equal(profiles[1].power,"");
+    assert.equal(profiles[2].load,"");
+    // Model the names, units and sign conventions of two HA integrations.
+    const models = await page.evaluate(() => {
+      const fixture = (soc,power,load,extra) => {
+        const states = {};
+        for (const [name,value,unit] of [[soc,76,"%"],[power,-3800,"W"],[load,720,"W"],[extra,-720,"W"]]) {
+          states["sensor." + name] = {state:String(value),attributes:{unit_of_measurement:unit}};
+        }
+        const cfg = card.constructor.getStubConfig({states});
+        return [cfg.soc,cfg.power,cfg.load,cfg.grid,cfg.reserve];
+      };
+      return [fixture("goodwe_battery_state_of_charge","goodwe_battery_power",
+        "goodwe_house_consumption","goodwe_active_power"),
+        fixture("byd_state_of_charge","solarnet_power_battery",
+        "solarnet_power_load_consumed","solarnet_power_load")];
+    });
+    assert.deepEqual(models,[
+      ["sensor.goodwe_battery_state_of_charge","sensor.goodwe_battery_power","sensor.goodwe_house_consumption","",""],
+      ["sensor.byd_state_of_charge","sensor.solarnet_power_battery","sensor.solarnet_power_load_consumed","",""]
+    ]);
     await page.waitForTimeout(100);
     assert.match(await text(),/12 h 20 min/);
     assert.match(await text(),/1 h 01 min/);
