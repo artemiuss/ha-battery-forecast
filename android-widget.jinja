@@ -1,0 +1,2 @@
+⚡ Grid {{ states('sensor.last_grid_outage') }}<br>
+🔋 {{ states('sensor.inverter_battery') ~ '%' if has_value('sensor.inverter_battery') else '—' }} · {{ states('sensor.inverter_battery_time') }}

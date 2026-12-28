@@ -1,0 +1,130 @@
+# Change the five source IDs throughout this file to match your installation.
+# Battery power is negative when charging. Load and battery power must use watts.
+input_select:
+  backup_last_grid:
+    name: Last observed grid state
+    options: ["unknown", "on", "off"]
+  inverter_runtime_avg_window:
+    name: Average load window
+    options: ["5 min", "10 min", "15 min", "30 min", "60 min"]
+    icon: mdi:timer-outline
+input_datetime:
+  grid_outage_start: {name: Last outage, has_date: true, has_time: true}
+  grid_restored: {name: Last restoration, has_date: true, has_time: true}
+sensor:
+  - platform: statistics
+    name: Inverter Load Power 5m Avg
+    entity_id: sensor.inverter_load_power
+    state_characteristic: average_step
+    max_age: {minutes: 5}
+    sampling_size: 301
+    keep_last_sample: true
+  - platform: statistics
+    name: Inverter Load Power 10m Avg
+    entity_id: sensor.inverter_load_power
+    state_characteristic: average_step
+    max_age: {minutes: 10}
+    sampling_size: 601
+    keep_last_sample: true
+  - platform: statistics
+    name: Inverter Load Power 15m Avg
+    entity_id: sensor.inverter_load_power
+    state_characteristic: average_step
+    max_age: {minutes: 15}
+    sampling_size: 901
+    keep_last_sample: true
+  - platform: statistics
+    name: Inverter Load Power 30m Avg
+    entity_id: sensor.inverter_load_power
+    state_characteristic: average_step
+    max_age: {minutes: 30}
+    sampling_size: 1801
+    keep_last_sample: true
+  - platform: statistics
+    name: Inverter Load Power 60m Avg
+    entity_id: sensor.inverter_load_power
+    state_characteristic: average_step
+    max_age: {minutes: 60}
+    sampling_size: 3601
+    keep_last_sample: true
+
+automation:
+  - alias: Record grid transitions
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.inverter_grid
+        to: ["on", "off"]
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/1"
+    actions:
+      - variables:
+          grid: "{{ states('binary_sensor.inverter_grid') }}"
+      - condition: template
+        value_template: "{{ grid in ['on','off'] and grid != states('input_select.backup_last_grid') }}"
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: "{{ 'input_datetime.grid_restored' if grid == 'on' else 'input_datetime.grid_outage_start' }}"
+        data:
+          timestamp: "{{ as_timestamp(now()) | int }}"
+      - action: input_select.select_option
+        target: {entity_id: input_select.backup_last_grid}
+        data:
+          option: "{{ grid }}"
+
+template:
+  - sensor:
+      - name: Inverter Battery Runtime
+        icon: mdi:battery-clock-outline
+        device_class: duration
+        unit_of_measurement: h
+        state: >-
+          {% set capacity_wh = 14400 %}
+          {% set loss = 1.07 %}
+          {% set window = states('input_select.inverter_runtime_avg_window').split(' ')[0] %}
+          {% set load = states('sensor.inverter_load_power_' ~ window ~ 'm_avg') | float(none) %}
+          {% set soc = states('sensor.inverter_battery') | float(none) %}
+          {% set reserve = states('number.inverter_battery_shutdown_soc') | float(none) %}
+          {% if has_value('sensor.inverter_load_power') and load is number and load > 0
+                and soc is number and 0 <= soc <= 100 and reserve is number and 0 <= reserve < 100 %}
+            {{ (capacity_wh * ([soc - reserve, 0] | max) / 100 / ([load * loss, 50] | max)) | round(2) }}
+          {% else %}{{ none }}{% endif %}
+      - name: Inverter Battery Time to Full
+        device_class: duration
+        unit_of_measurement: min
+        state: >-
+          {% set wh_per_percent = 157 %}
+          {% set correction = 1.15 %}
+          {% set knee = 93 %}
+          {% set tail_min = 13 %}
+          {% set soc = states('sensor.inverter_battery') | float(none) %}
+          {% set power = states('sensor.inverter_battery_power') | float(none) %}
+          {% if soc == 100 %}0
+          {% elif soc is number and 0 <= soc < 100 and power is number and power < -50 %}
+            {% if soc < knee %}
+              {{ (correction * (knee - soc) * wh_per_percent * 60 / (-power) + tail_min) | round(0) }}
+            {% else %}
+              {{ (tail_min * (100 - soc) / (100 - knee)) | round(0) }}
+            {% endif %}
+          {% else %}{{ none }}{% endif %}
+      - name: Last Grid Outage
+        icon: mdi:transmission-tower
+        state: >-
+          {% set g = states('binary_sensor.inverter_grid') %}
+          {% set t = state_attr('input_datetime.grid_restored' if g == 'on' else 'input_datetime.grid_outage_start', 'timestamp') %}
+          {% if g in ['on','off'] and g == states('input_select.backup_last_grid') and t is number %}
+            {{ g | title }} since {{ t | timestamp_custom('%H:%M' if t >= as_timestamp(today_at()) else '%H:%M %d %b') }}
+          {% else %}Grid unknown{% endif %}
+      - name: Inverter Battery Time
+        icon: mdi:clock-outline
+        state: >-
+          {% set g = states('binary_sensor.inverter_grid') %}
+          {% set run = states('sensor.inverter_battery_runtime') | float(none) %}
+          {% set full = states('sensor.inverter_battery_time_to_full') | float(none) %}
+          {% set m = (run * 60) | round(0) | int if g == 'off' and run is number else full | int if g == 'on' and full is number else none %}
+          {% if g == 'on' and states('sensor.inverter_battery') | float(-1) == 100 %}Fully charged
+          {% elif m is number %}{{ 'Runtime' if g == 'off' else 'Full in' }} {{ m // 60 }}h {{ '%02d' | format(m % 60) }}m
+          {% elif g == 'on' and states('sensor.inverter_battery_power') | float(-100) >= -50 and has_value('sensor.inverter_battery') %}Not charging
+          {% else %}No estimate{% endif %}

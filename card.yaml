@@ -1,0 +1,24 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |-
+      {% set g = states('binary_sensor.inverter_grid') %}
+      {% set h = states('sensor.inverter_battery_runtime') | float(none) %}
+      {% set soc = states('sensor.inverter_battery') %}
+      {% set w = states('input_select.inverter_runtime_avg_window').split(' ')[0] %}
+      ## {{ '⚡ Grid on' if g == 'on' else '🔋 Grid off' if g == 'off' else 'Grid unknown' }} · {{ soc ~ '%' if is_number(soc) else 'No data' }}
+      {% if h is number and g in ['on', 'off'] %}
+      {% set m = (h*60) | round(0) | int %}
+      {{ 'Backup if power fails' if g == 'on' else 'Remaining backup' }} **{{ m // 60 }} h {{ '%02d' | format(m % 60) }} min**
+
+      Estimated cutoff **{{ (now() + timedelta(minutes=m)).strftime('%a %d %b, %H:%M') }}**
+
+      {{ w }} min average **{{ states('sensor.inverter_load_power_' ~ w ~ 'm_avg') | float(0) | round(0) }} W** · Reserve **{{ states('number.inverter_battery_shutdown_soc') }}%**
+      {% else %}Waiting for inverter data{% endif %}
+  - type: entities
+    entities:
+      - entity: sensor.last_grid_outage
+        name: Grid status
+      - entity: sensor.inverter_battery_time
+        name: Battery time
+      - input_select.inverter_runtime_avg_window
