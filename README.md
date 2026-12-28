@@ -1,5 +1,7 @@
 # Battery Forecast
 
+**English** · [Русский](README.ru.md) · [Project catalog](https://artemiuss.github.io/ha-power-suite/)
+
 Answer two questions with the same set of sensors. How long could the house run if the grid failed now? How long until charging finishes?
 
 [![CI](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml)
@@ -32,6 +34,12 @@ Select grid availability, battery percentage, shutdown reserve, battery power an
 This standalone card calculates in the browser. Keep the package below for persistent sensors, grid transition tracking, BatteryTray and Android widgets.
 
 To roll back, remove this card from the view and uninstall its resource. The YAML examples are independent.
+
+### Mobile previews
+
+![Light mobile preview](docs/mobile-light.png) ![Dark mobile preview](docs/mobile-dark.png)
+
+These are Chromium renders of the live card area at mobile width with synthetic readings.
 
 ## Offline setup
 

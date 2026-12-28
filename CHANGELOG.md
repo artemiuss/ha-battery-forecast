@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0
+
+- Restrict the offline setup page to the scripts and styles bundled at build time. Measure browser function coverage and check narrow light and dark layouts.
+- Add Russian documentation and the [collection site](https://artemiuss.github.io/ha-power-suite/).
+- Configure weekly Dependabot checks for the repository workflows.
+
+[Compare with v0.5.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.5.0...v0.6.0)
+
 ## v0.5.0
 
 - Estimate battery capacity and effective charging rate from recent Home Assistant statistics.

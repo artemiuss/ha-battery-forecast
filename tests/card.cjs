@@ -14,6 +14,7 @@ assert.equal(manifest.content_in_root,true);
     page.setDefaultTimeout(5000);
     page.on("pageerror",err => errors.push(err.message));
     await page.setContent('<body style="margin:14px;background:#eff4f7"></body>');
+    await page.coverage.startJSCoverage({reportAnonymousScripts:true});
     await page.addScriptTag({path:path.resolve(__dirname, "..", manifest.filename)});
     await page.evaluate(type => {
       const Card = customElements.get(type);
@@ -46,6 +47,21 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await text(),/12 h 20 min/);
     assert.match(await text(),/1 h 01 min/);
     assert.match(await text(),/15 min average/);
+    // Render the shipped component at a narrow viewport in both color schemes.
+    const host = page.locator(type);
+    for (const mode of ["light","dark"]) {
+      await page.setViewportSize({width:360,height:800});
+      await page.emulateMedia({colorScheme:mode});
+      await page.evaluate(dark => {
+        document.body.style.cssText = dark ?
+          "margin:12px;background:#0b1720;--primary-text-color:#eef7fa;--secondary-text-color:#acc6d5;--card-background-color:#142835;--secondary-background-color:#1e3b4b;--divider-color:#345263;--primary-color:#5ed5be" :
+          "margin:12px;background:#eff4f7";
+      },mode === "dark");
+      assert(await host.evaluate(el => el.shadowRoot.querySelector("ha-card").scrollWidth <= el.clientWidth));
+      if (process.env.GALLERY) {
+        await host.screenshot({path:path.join(process.env.GALLERY, type + "-" + mode + ".png")});
+      }
+    }
     if (process.env.CARD_PNG) await page.locator(type).screenshot({path:process.env.CARD_PNG});
     await page.evaluate(() => {
       ha.states["sensor.inverter_battery"].state = "unavailable";
@@ -86,6 +102,14 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await text(),/12 h 20 min/);
     assert.match(await text(),/0 h 56 min/);
     if (process.env.CALIBRATION_PNG) await page.locator(type).screenshot({path:process.env.CALIBRATION_PNG});
+    await page.evaluate(() => {
+      card.setConfig({...config,load:config.power});
+    });
+    assert.match(await text(),/separate entity/);
+    await page.evaluate(() => card.setConfig({...config,minutes:"20"}));
+    assert.match(await text(),/averaging window/);
+    await page.evaluate(() => card.setConfig({...config,capacity_wh:-10}));
+    assert.match(await text(),/Capacity/);
     await page.evaluate(() => learn(2));
     assert.match(await text(),/manual capacity · manual charge/);
     assert.match(await text(),/1 h 01 min/);
@@ -120,6 +144,18 @@ assert.equal(manifest.content_in_root,true);
     await page.getByLabel("Taper begins (%)").fill("100");
     assert(await apply.isDisabled());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    const scripts = await page.coverage.stopJSCoverage();
+    const source = require("node:fs").readFileSync(path.resolve(__dirname, "..", manifest.filename), "utf8");
+    const entry = scripts.find(s => s.source?.startsWith(source));
+    assert(entry, "Missing coverage for the shipped module");
+    const functions = entry.functions.filter(f => f.ranges[0].startOffset !== 0);
+    const covered = functions.filter(f => f.ranges[0].count > 0).length;
+    const summary = "Chromium function coverage for " + type + " " + covered + "/" +
+      functions.length + " (" + (100*covered/functions.length).toFixed(1) + "%)";
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      require("node:fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    assert(functions.length > 20 && covered > 0, "Coverage did not capture the card functions");
     assert.deepEqual(errors,[]);
     console.log("PASS dashboard card, discovery, editor validation and unavailable readings");
   } finally { await browser.close(); }
