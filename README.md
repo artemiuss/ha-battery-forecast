@@ -9,6 +9,14 @@ Answer two questions with the same set of sensors. How long could the house run 
 
 ![Battery Forecast with simulated readings](docs/preview.png)
 
+## Offline setup
+
+[Download setup.html](https://github.com/artemiuss/ha-battery-forecast/releases/latest/download/setup.html) from the latest release and verify its checksum. Open the downloaded file in a recent desktop browser. It works offline, requires no token and makes no changes to Home Assistant. Save the output before closing the tab.
+
+Enter your five source entities and check the calibration. Download the package, card and optional Android template from the preview menu. Use these files in the steps below and skip the manual replacements in step 3. You still need to enable packages, check your configuration and restart.
+
+![Offline setup with example sensors](docs/setup.png)
+
 ## Install
 
 1. Back up your configuration. Download [battery_forecast.yaml](battery_forecast.yaml) into `config/packages/`. Use a new installation or resolve existing helpers with the same names first.
@@ -45,13 +53,13 @@ On one installation, 14 completed charges gave a mean absolute error of **7.6 mi
 
 ## Upgrade and rollback
 
-The packaged files match v0.1.0 byte for byte. Existing installations can keep their current configuration.
+The offline setup page is optional. Existing installations can keep their current configuration. The example files are unchanged from v0.2.0.
 
 Back up your package and dashboard YAML. Compare the new package with your installed copy and carry forward your entity IDs and calibration. Replace the file in place, check the configuration and restart Home Assistant. Compare the estimates with the example above. To revert, restore the previous package and card, validate and restart. Keep the original helper IDs.
 
 ## Verification
 
-CI checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+CI tests offline downloads, invalid inputs and mobile layout in Chromium. It also checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
 
 ## Home Assistant Power
 

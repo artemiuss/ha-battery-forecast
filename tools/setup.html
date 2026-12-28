@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Battery Forecast · Setup</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f3f6f8;color:#132f40;margin:0;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:36px 26px}
+header,.toolbar,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{margin-bottom:24px}
+small{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#08746d}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,38px);letter-spacing:-.04em}
+h2{font-size:19px;letter-spacing:-.02em}
+p{color:#526a79;margin:5px 0 16px}
+.badge{padding:7px 13px;border-radius:30px;background:#d8f2e8;color:#126558;font-weight:600;font-size:13px}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:22px;align-items:start}
+section{background:white;padding:24px;border:1px solid #dae3e8;border-radius:18px;box-shadow:0 4px 18px #193e5007;min-width:0}
+label{display:block;font-weight:600;font-size:13px;min-width:0}
+input,select,button,textarea{font:inherit;color:inherit;border:1px solid #b7c9d3;border-radius:8px;background:white;padding:10px 12px;max-width:100%}
+input,textarea{display:block;width:100%;margin:5px 0 13px;font:14px/1.4 ui-monospace,monospace}
+:focus-visible{outline:3px solid #25a9a5;outline-offset:1px}
+button,summary{cursor:pointer;font-weight:600;color:#036961}
+button:hover{background:#e7f5f1}
+button.primary{background:#006b65;color:white;border-color:#006b65}
+button.primary:hover{background:#035550}
+button:disabled{opacity:.5;cursor:default}
+summary{padding:8px 0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+textarea{resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;height:316px;background:#102b3b;color:#d4f4e9;border:none;margin:16px 0;padding:16px;font-size:13px;line-height:1.6}
+#status{margin:14px 0 0;font-size:14px;color:#126558}
+#status.error{color:#ad3021}
+.buttons{justify-content:flex-start}
+#guide{font-size:14px;margin:16px 0 0}
+#rows{margin:18px 0 0}
+.row{border-top:1px solid #dae3e8;padding:12px 0 2px}
+.row .toolbar{flex-wrap:nowrap;margin-bottom:8px}
+.row .toolbar label{flex:1}
+.row .toolbar input{margin:4px 0}
+.row button{padding:6px 10px;margin-top:17px;font-size:13px}
+@media(min-width:941px){section+section{position:sticky;top:18px}}
+@media(max-width:940px){.grid{grid-template-columns:1fr}main{padding:20px 14px}}
+@media(max-width:620px){.pair{grid-template-columns:1fr}section{padding:16px}textarea{height:210px}}
+</style>
+<main>
+<header><div><small>Home Assistant Power</small><h1>Battery Forecast</h1></div>
+<span class="badge">● &nbsp;Offline setup</span></header>
+<div class="grid">
+<section id="settings">
+<h2>Inverter entities</h2>
+<p>Enter IDs from Developer tools → States. Use watts for power and a negative battery reading while charging.</p>
+<div id="sources"></div>
+<details><summary>Battery capacity and calibration</summary>
+<p>Use the measured values for your own battery.</p>
+<div class="pair" id="calibration"></div></details>
+</section>
+<section>
+<div class="toolbar"><h2>Preview</h2><select id="file" aria-label="Output file"></select></div>
+<textarea id="preview" aria-label="Generated configuration" readonly spellcheck="false" wrap="soft"></textarea>
+<div class="buttons"><button class="primary" id="download">Download file</button><button id="copy">Copy text</button></div>
+<p id="status" role="status"></p>
+<p id="guide"></p>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+const templates = __TEMPLATES__;
+const $ = selector => document.querySelector(selector);
+const output = $("#preview"), file = $("#file"), statusLine = $("#status");
+const value = selector => $(selector).value.trim();
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function validateSensors(entries) {
+  const seen = new Set();
+  for (const [label, id, domains] of entries) {
+    check(/^[a-z_]+\.[a-z0-9]+(?:_[a-z0-9]+)*$/.test(id) &&
+      domains.includes(id.split(".")[0]), "Check the entity ID for " + label + ".");
+    check(!seen.has(id), "Use a different entity for " + label + ".");
+    seen.add(id);
+  }
+}
+
+const guides = {
+  "battery_forecast.yaml": "Back up your setup. Enable packages and put this file in config/packages/. Check configuration before restarting Home Assistant.",
+  "card.yaml": "After installing the package, paste this YAML into a Manual card. Allow at least two load samples.",
+  "android-widget.jinja": "Paste the template into a Home Assistant Companion App template widget on Android."
+};
+const sources = [
+  ["Grid availability", "binary_sensor.inverter_grid", ["binary_sensor"]],
+  ["Battery charge (%)", "sensor.inverter_battery", ["sensor"]],
+  ["Shutdown reserve (%)", "number.inverter_battery_shutdown_soc", ["number", "sensor", "input_number"]],
+  ["Battery power (W)", "sensor.inverter_battery_power", ["sensor"]],
+  ["House load (W)", "sensor.inverter_load_power", ["sensor"]]
+];
+const constants = [
+  ["capacity_wh", "Capacity (Wh)", 14400, 1, 100000000],
+  ["loss", "Loss multiplier", 1.07, 1, 10],
+  ["wh_per_percent", "Wh per percentage point", 157, 0.01, 1000000],
+  ["correction", "Charge multiplier", 1.15, 0.01, 10],
+  ["knee", "Taper begins (%)", 93, 1, 99],
+  ["tail_min", "Taper time (min)", 13, 0, 1440]
+];
+
+function field(container, id, label, initial, type) {
+  const caption = document.createElement("label");
+  caption.textContent = label;
+  const input = document.createElement("input");
+  Object.assign(input, {id, type, value: initial, spellcheck: false});
+  caption.append(input);
+  $(container).append(caption);
+  return input;
+}
+sources.forEach(([label, id], i) => field("#sources", "source" + i, label, id, "text"));
+for (const [id, label, initial, min, max] of constants) {
+  const input = field("#calibration", id, label, initial, "number");
+  Object.assign(input, {min, max, step: "any"});
+}
+
+function generate() {
+  const entries = sources.map(([label, , domains], i) => [label, value("#source" + i), domains]);
+  validateSensors(entries);
+  const mapping = new Map();
+  sources.forEach(([, original], i) => {
+    const id = entries[i][1];
+    check(!/^sensor\.(?:inverter_battery_(?:runtime|time|time_to_full)|last_grid_outage|inverter_load_power_(?:5|10|15|30|60)m_avg)$/.test(id),
+      "Source IDs must differ from the sensors created by this package.");
+    mapping.set(original, id);
+  });
+  const files = {};
+  for (const [name, text] of Object.entries(templates)) {
+    files[name] = text.replace(/(?:binary_sensor|number|sensor)\.[a-z0-9_]+/g, id => mapping.get(id) ?? id);
+  }
+  const pkg = "battery_forecast.yaml";
+  for (const [id, label, initial, min, max] of constants) {
+    const raw = value("#" + id), n = Number(raw);
+    check(raw && n >= min && n <= max, label + " must be between " + min + " and " + max + ".");
+    const pattern = "set " + id + " = " + initial + " %}";
+    check(files[pkg].includes(pattern), "Unexpected package version.");
+    files[pkg] = files[pkg].replace(pattern, "set " + id + " = " + n + " %}");
+  }
+  return files;
+}
+
+function report(message, error = false) {
+  statusLine.textContent = message;
+  statusLine.classList.toggle("error", error);
+}
+
+function refresh() {
+  $("#guide").textContent = guides[file.value];
+  try {
+    output.value = generate()[file.value];
+    check(output.value.length > 0, "No output generated.");
+    report("Ready to export. Your entries stay in this tab.");
+  } catch (error) {
+    output.value = "";
+    report(error.message, true);
+  }
+  $("#download").disabled = $("#copy").disabled = !output.value;
+}
+
+for (const name of Object.keys(guides)) file.add(new Option(name, name));
+$("#settings").addEventListener("input", refresh);
+file.addEventListener("change", refresh);
+$("#download").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([output.value], {type:"text/plain;charset=utf-8"}));
+  a.download = file.value;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+};
+$("#copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(output.value);
+    report("Copied " + file.value + ".");
+  } catch {
+    output.focus();
+    output.select();
+    report("Text selected. Use your device’s Copy command.");
+  }
+};
+refresh();
+</script>
+</html>
