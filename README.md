@@ -1,6 +1,6 @@
 # Battery Forecast
 
-**English** · [Русский](README.ru.md) · [Project catalog](https://artemiuss.github.io/ha-power-suite/)
+[Project catalog](https://artemiuss.github.io/ha-power-suite/)
 
 Answer two questions with the same set of sensors. How long could the house run if the grid failed now? How long until charging finishes?
 
