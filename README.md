@@ -2,7 +2,7 @@
 
 [Project catalog](https://artemiuss.github.io/ha-power-suite/) · [Installation diagnostics](https://github.com/artemiuss/ha-power-suite/blob/main/docs/diagnostics.md)
 
-Answer two questions with the same set of sensors. How long could the house run if the grid failed now? How long until charging finishes?
+Estimate how long the house could run if the grid failed now, see when charging should finish and review recent grid outages.
 
 [![CI](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml)
 [![HACS validation](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/hacs.yml)
@@ -31,6 +31,18 @@ The card reports mean absolute error in percentage points (pp). A forecast of 78
 Keep the card open and connected during discharge. Grid restoration, charging, nonpositive discharge power, invalid readings, rising charge, a reserve change or an observation gap over 90 seconds interrupt a check. Reloading the card discards unfinished checks. The checks require no extra Recorder queries.
 
 **Clear history** removes the results for the current configuration. By default the browser stores only the completed absolute errors in local storage, keyed by Home Assistant user, entity IDs, averaging window, capacity, loss multiplier and calibration mode. Other browsers have separate histories. To keep results in memory only, clear existing results first and turn off **Keep completed forecast errors in this browser** in the editor (or set `remember_errors: false`). If browser storage is blocked or full, scoring continues for the session.
+
+## Grid outages over the last seven days
+
+Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The summary shows total time with the grid off, the longest observed period and the net change in battery charge. The newest five periods appear first. Expand the older periods to see the rest.
+
+![Mobile outage history with three simulated grid interruptions](docs/outages.png)
+
+**Grid-off time does not establish battery runtime.** Solar power, a generator or a shutdown can change how long the battery actually supplied the house. Charge changes are in percentage points (pp). A drop from 82% to 74% contributes −8 pp. A rise contributes a positive value. The total includes only periods with valid charge history throughout. A count such as 3/4 means that three of four periods contributed.
+
+The card treats each recorded state as active until the next change. It counts only observed portions of grid-off periods within the seven-day window. An outage already in progress at the start has an unknown start time. Unknown and unavailable grid states split periods and leave gaps in the total. If the last recorded grid state disagrees with the live reading at query time, the card excludes that final interval. Silent sensor or Recorder failures can still go undetected.
+
+Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time shown above the totals. The card reads grid and charge history from Recorder on expansion and refreshes every 15 minutes while expanded. Cards with the same sensors, user and connection share the snapshot across averaging windows. It stays in memory only. No extra configuration is required. Missing Recorder history leaves live estimates available.
 
 ## Sensor compatibility
 
@@ -120,7 +132,7 @@ Back up your package and dashboard YAML. Compare the new package with your insta
 
 ## Verification
 
-CI tests offline downloads, invalid inputs and mobile layout in Chromium. It also checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+CI tests offline downloads, invalid inputs, outage history and mobile layout in Chromium. It also checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
 
 ## Home Assistant Power
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.0
+
+- Review seven days of grid outages, total grid-off time, the longest observed period and net changes in battery charge.
+- Mark unknown boundaries, interruptions and ongoing outages. Exclude gaps from totals and show when charge history is missing.
+- Load grid and charge history on expansion and share each 15-minute snapshot across load windows.
+- Test partial records, Recorder failures, shared requests and the mobile layout in Chromium.
+
+[Compare with v0.8.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.8.0...v0.9.0)
+
 ## v0.8.0
 
 - Compare backup time at 20% higher and lower demand with the same reserve and losses.

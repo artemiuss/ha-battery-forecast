@@ -36,6 +36,11 @@
     .score button{font-size:13px;padding:5px 9px}
     .scenarios{margin-top:-5px;font-size:14px}
     details{margin:12px 0}summary{cursor:pointer;margin-bottom:10px}
+    .outages{border-top:1px solid var(--divider-color,#e4edf1);margin:14px 0 0;padding-top:12px;overflow-wrap:anywhere}
+    .outages summary{color:var(--primary-color,#087b79);font-weight:600;margin:0}
+    .outages .line{margin:4px 0;font-size:14px}
+    .outages .records,.period{margin-top:10px}
+    .period{border-top:1px solid var(--divider-color,#e4edf1);padding-top:5px}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
   function node(tag, text, cls) {
@@ -149,6 +154,8 @@
     constructor() { super(); this.attachShadow({mode:"open"}); }
     connectedCallback() { this.render(); }
     resetHistory() {
+      clearTimeout(this.outageTimer);
+      this.outages = null;
       this.score = null;
       clearTimeout(this.timer);
       clearTimeout(this.recheck);
@@ -168,13 +175,16 @@
       const head = node("header");
       head.append(node("h2", title));
       body.append(head);
+      let panel;
       try {
         validate(this.ha, this.config);
+        panel = outagePanel(this);
         display(this, body, head);
       } catch (err) {
         for (const item of this.score?.checks || []) item.sample = null;
         body.append(node("div", err.message, "warn"));
       }
+      if (panel) body.append(panel);
       this.shadowRoot.replaceChildren(style.cloneNode(true), body);
     }
   }
@@ -283,6 +293,157 @@
     card.timer = setTimeout(() => { card.history = null; card.render(); }, 60000);
     card.render();
   }
+  // Treat Recorder rows as state changes. Carry an initial value into the
+  // window, but never infer what happened before the first known state.
+  function outageStats(rows, c, start, end, liveGrid) {
+    function changes(id) {
+      const events = [];
+      for (const series of rows) {
+        for (const row of series) {
+          if (row.entity_id !== id) continue;
+          const time = Date.parse(row.last_changed);
+          if (!Number.isFinite(time)) return [];
+          if (time <= end) events.push({time,state:row.state});
+        }
+      }
+      return events.sort((a,b) => a.time-b.time);
+    }
+    const spans = [];
+    let grid, partial, from = start, covered = 0, total = 0, longest = 0;
+    for (const {time,state,ongoing = false} of [...changes(c.grid), {time:end,ongoing:true}]) {
+      // Recorder may lag behind the live sensor. A conflicting last state
+      // gives no reliable time for the missing transition.
+      if (ongoing && grid !== liveGrid) break;
+      if (grid === state) continue;
+      const until = Math.max(start,time);
+      const elapsed = until - from;
+      if (grid === "on" || grid === "off") covered += elapsed;
+      if (grid === "off" && elapsed > 0) {
+        spans.push({from,until,elapsed,partial,ongoing,interrupted:state !== "on" && !ongoing});
+        longest = Math.max(longest,elapsed);
+        total += elapsed;
+      }
+      partial = grid !== "on" || time <= start;
+      grid = state;
+      from = until;
+    }
+    if (!covered) return null;
+    const charge = changes(c.soc);
+    let index = 0, soc = null, net = 0, measured = 0;
+    function readUntil(time) {
+      let gap = false;
+      while (index < charge.length && charge[index].time <= time) {
+        soc = number(charge[index++].state);
+        if (soc === null || soc < 0 || soc > 100) {
+          soc = null;
+          gap = true;
+        }
+      }
+      return gap;
+    }
+    for (const span of spans) {
+      readUntil(span.from);
+      const before = soc;
+      const gap = readUntil(span.until);
+      if (!gap && before !== null && soc !== null) {
+        span.charge = {before,after:soc};
+        net += soc - before;
+        measured++;
+      }
+    }
+    return {spans,total,longest,net,measured,incomplete:covered < end - start};
+  }
+
+  const outageCache = new WeakMap();
+  const refreshMs = 15 * 60000;
+  function outagePanel(card) {
+    const h = card.ha, c = card.config;
+    const connection = h.connection ?? card;
+    const zone = h.config?.time_zone;
+    const key = JSON.stringify([h.user?.id,c.grid,c.soc]);
+    const current = card.outages;
+    if (current && current.connection === connection && current.key === key && current.zone === zone)
+      return current.panel;
+
+    clearTimeout(card.outageTimer);
+    const panel = node("details",null,"outages");
+    const content = group("records");
+    panel.append(node("summary","Grid outages · last 7 days"),content);
+    card.outages = {connection,key,panel,zone};
+    async function refresh() {
+      if (card.outages?.panel !== panel) return;
+      clearTimeout(card.outageTimer);
+      if (!panel.open || !panel.isConnected) return;
+      // Multiple load windows can use the same grid and charge history.
+      if (!outageCache.has(connection)) outageCache.set(connection,new Map());
+      const cache = outageCache.get(connection);
+      let entry = cache.get(key);
+      const end = Date.now(), start = end - 7 * 86400000;
+      if (!entry || end - entry.end >= refreshMs || end < entry.end) {
+        const liveGrid = card.ha.states[c.grid]?.state;
+        const ids = encodeURIComponent(c.grid + "," + c.soc);
+        const url = "history/period/" + new Date(start).toISOString() +
+          "?filter_entity_id=" + ids + "&no_attributes&end_time=" + new Date(end).toISOString();
+        const result = Promise.resolve().then(() => card.ha.callApi("GET",url))
+          .then(rows => outageStats(rows,c,start,end,liveGrid)).catch(() => null);
+        entry = {end,result};
+        cache.set(key,entry);
+      }
+      if (!content.childElementCount) content.textContent = "Loading grid history…";
+      const stats = await entry.result;
+      if (card.outages?.panel !== panel || !panel.open || entry !== cache.get(key)) return;
+      content.replaceChildren(outageView(stats,entry.end,zone));
+      clearTimeout(card.outageTimer);
+      card.outageTimer = setTimeout(refresh,Math.max(1000,entry.end + refreshMs - Date.now()));
+    }
+    panel.ontoggle = refresh;
+    return panel;
+  }
+
+  function outageView(stats, end, zone) {
+    if (!stats) return node("small","Grid history unavailable. Check Recorder for the grid sensor.");
+    const {spans,total,longest,net,measured,incomplete} = stats;
+    const options = {timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"};
+    const date = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric"});
+    const clock = new Intl.DateTimeFormat("en-US",options);
+    const timestamp = ms => date.format(ms) + ", " + clock.format(ms);
+    const elapsed = ms => ms < 60000 ? "<1 min" : duration(ms / 60000);
+    const delta = n => (n > 0 ? "+" : "") + Number(n.toFixed(2)) + " pp";
+    const result = group("summary");
+    result.append(node("small","As of " + timestamp(end) + (zone ? " · " + zone : "")));
+    if (incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
+    if (!spans.length) {
+      result.append(node("div","No timed outages in recorded grid history."));
+      return result;
+    }
+    const metric = (label,value) => group("line",node("small",label),node("b",value));
+    result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)),
+      metric("Longest observed",elapsed(longest)),
+      metric("Net charge change" + (measured && measured < spans.length ? " (" + measured + "/" + spans.length + ")" : ""),
+        measured ? delta(net) : "Unknown"),
+      node("small","Grid-off time alone cannot confirm how long the battery powered the house."));
+    let list = result;
+    for (let i = 0; i < spans.length; i++) {
+      if (i === 5) {
+        list = node("details");
+        const older = spans.length - i;
+        list.append(node("summary",older + (older === 1 ? " older period" : " older periods")));
+        result.append(list);
+      }
+      const {from,until,elapsed:ms,partial,ongoing,interrupted,charge} = spans[spans.length-1-i];
+      const range = timestamp(from) + " – " + (ongoing ? "ongoing" :
+        date.format(from) === date.format(until) ? clock.format(until) : timestamp(until));
+      const row = group("period",metric(range,elapsed(ms)));
+      if (partial || interrupted) row.append(node("small",[
+        partial && "Start unknown",interrupted && "End unknown"
+      ].filter(Boolean).join(" · "),"warn"));
+      row.append(node("small",charge ? "Charge " + charge.before + "% → " + charge.after +
+        "% (" + delta(charge.after-charge.before) + ")" : "Charge change unknown"));
+      list.append(row);
+    }
+    return result;
+  }
+
   // Five-minute means represent the middle of each bucket. Integrate between
   // those midpoints, ending the span on gaps, reversals and mixed power signs.
   function estimate(stats, c) {

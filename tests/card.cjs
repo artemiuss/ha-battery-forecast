@@ -274,6 +274,137 @@ assert.equal(manifest.content_in_root,true);
       card.setConfig({...config,auto_calibrate:true});
     });
     assert.match(await text(),/History unavailable/);
+    // A week of Recorder changes is requested only on expansion. Display in
+    // the HA time zone even when the browser runs in a different one.
+    const outages = host.locator(".outages");
+    const toggle = outages.locator("summary").first();
+    const records = outages.locator(".records");
+    await page.evaluate(() => {
+      card.setConfig({...config,minutes:0});
+      window.originalApi = ha.callApi;
+      window.originalClock = Date.now;
+      const end = Date.parse("2026-12-29T19:00:00Z");
+      Date.now = () => end;
+      ha.config = {time_zone:"America/New_York"};
+      ha.connection = {};
+      window.queries = [];
+      window.fixture = (grid,charge=[]) => {
+        const events = (id,pairs) => pairs.map(([minutes,state]) => ({
+          entity_id:id,state:String(state),last_changed:new Date(end + minutes*60000).toISOString()
+        }));
+        // Deliberately return SOC before grid.
+        window.data = [events(config.soc,charge),events(config.grid,grid)];
+      };
+      fixture([[-10080,"on"],[-3220,"off"],[-3040,"on"],[-1515,"off"],[-1470,"on"],
+        [-150,"off"],[-150,"off"],[-60,"on"]],
+        [[-11000,95],[-3041,80],[-1530,88],[-1470,85],[-190,82],[-70,74],[-10,76]]);
+      ha.callApi = async (method,url) => {
+        queries.push([method,url]);
+        return data;
+      };
+      card.hass = ha;
+    });
+    assert.equal(await page.evaluate(() => queries.length),0);
+    await toggle.click();
+    await records.getByText("Longest observed").waitFor();
+    assert.deepEqual(await page.evaluate(() => queries),[["GET",
+      "history/period/2026-12-22T19:00:00.000Z?filter_entity_id=binary_sensor.inverter_grid%2Csensor.inverter_battery&no_attributes&end_time=2026-12-29T19:00:00.000Z"]]);
+    assert.match(await records.innerText(),/Dec 29, 14:00 · America\/New_York/);
+    assert.match(await records.innerText(),/Grid off · 3 periods\s+5 h 15 min\s+Longest observed\s+3 h 00 min/);
+    assert.match(await records.innerText(),/Net charge change\s+-26 pp/);
+    assert.match(await records.locator(".period").first().innerText(),/Dec 29, 11:30 – 13:00\s+1 h 30 min\s+Charge 82% → 74% \(-8 pp\)/);
+    await page.evaluate(() => { card.hass = {...ha}; });
+    assert(await records.isVisible());
+    assert(await host.evaluate(el => el.shadowRoot.querySelector("ha-card").scrollWidth <= el.clientWidth));
+    if (process.env.OUTAGES_PNG) await host.screenshot({path:process.env.OUTAGES_PNG});
+    // A second instance with a different load window shares the weekly snapshot.
+    await page.evaluate(() => {
+      window.other = new card.constructor();
+      other.setConfig({...config,minutes:5});
+      other.hass = {...ha,callApi:(method,url) => {
+        if (url.includes(config.load)) return [];
+        return ha.callApi(method,url);
+      }};
+      document.body.append(other);
+      other.shadowRoot.querySelector(".outages").open = true;
+    });
+    await host.last().getByText("Longest observed").waitFor();
+    await page.evaluate(() => {
+      other.remove();
+      ha.states[config.grid].state = "unavailable";
+      card.hass = ha;
+    });
+    assert.match(await text(),/Grid reading unavailable/);
+    assert(await records.isVisible());
+    await page.evaluate(() => {
+      ha.states[config.grid].state = "on";
+      card.setConfig({...config,minutes:"0"});
+    });
+    await toggle.click();
+    await records.getByText("Longest observed").waitFor();
+    assert.equal(await page.evaluate(() => queries.length),1);
+
+    // Truncated history, signal loss, a gap in SOC and an ongoing outage.
+    await toggle.click();
+    await page.evaluate(() => {
+      Date.now = () => Date.parse("2026-12-29T19:15:00Z");
+      ha.states[config.grid].state = "off";
+      fixture([[-12000,"off"],[-10035,"on"],[-500,"off"],[-440,"unknown"],
+        [-410,"off"],[-380,"on"],[-45,"off"],[30,"on"]],
+        [[-11000,78],[-10036,76],[-500,80],[-480,"unavailable"],[-450,75],
+          [-395,77],[-45,84],[-2,76]]);
+    });
+    await toggle.click();
+    await records.getByText(/Partial grid history/).waitFor();
+    assert.equal(await page.evaluate(() => queries.length),2);
+    assert.match(await records.innerText(),/Grid off · 4 periods\s+3 h 00 min/);
+    assert.match(await records.innerText(),/Net charge change \(3\/4\)\s+-8 pp/);
+    const periods = await records.locator(".period").allInnerTexts();
+    assert.match(periods[0],/ongoing\s+1 h 00 min/);
+    assert.match(periods[1],/Start unknown\s+Charge 75% → 77% \(\+2 pp\)/);
+    assert.match(periods[2],/End unknown\s+Charge change unknown/);
+    assert.match(periods[3],/0 h 30 min\s+Start unknown/);
+
+    const newSession = async (grid,charge,live="on") => {
+      await page.evaluate(([g,s,state]) => {
+        ha.states[config.grid].state = state;
+        ha.connection = {};
+        fixture(g,s);
+        card.hass = ha;
+      },[grid,charge,live]);
+      await toggle.click();
+      await records.locator(":scope > *").first().waitFor();
+      return records.innerText();
+    };
+    assert.match(await newSession([[-11000,"on"]]),/No timed outages in recorded grid history/);
+    assert.match(await newSession([[-11000,"on"],[-10,"off"]]),/Partial grid history[\s\S]*No timed outages/);
+    assert.match(await newSession([[-10,"off"]],[],"off"),/Partial grid history[\s\S]*Start unknown\s+Charge change unknown/);
+    assert.match(await newSession([[-11000,"on"],[-3,"off"],[-2.5,"on"]],[[-1,80]]),
+      /<1 min\s+Charge change unknown/);
+    const six = Array.from({length:6},(_,i) => [[-100+i*10,"off"],[-95+i*10,"on"]]).flat();
+    await newSession([[-11000,"on"],...six]);
+    assert.equal(await records.locator(".period:visible").count(),5);
+    await records.getByText("1 older period").click();
+    assert.equal(await records.locator(".period:visible").count(),6);
+    assert.match(await newSession([[-11000,"unavailable"]]),/Grid history unavailable/);
+    assert.match(await newSession([],[[0,50]]),/Grid history unavailable/);
+    await page.evaluate(() => {
+      ha.callApi = () => new Promise(resolve => { window.oldRequest = resolve; });
+      ha.connection = {};
+      card.hass = ha;
+    });
+    await toggle.click();
+    await records.getByText(/Loading grid/).waitFor();
+    await page.evaluate(() => { ha.callApi = originalApi; });
+    assert.match(await newSession([]),/Grid history unavailable/);
+    await page.evaluate(() => {
+      fixture([[-11000,"on"]]);
+      oldRequest(data);
+    });
+    assert.match(await records.innerText(),/Grid history unavailable/);
+    assert.match(await text(),/live load/);
+    await page.evaluate(() => { Date.now = originalClock; });
+
     await page.evaluate(() => {
       ha.callWS = () => new Promise(resolve => { window.complete = resolve; });
       card.setConfig({...config,auto_calibrate:true});
@@ -296,7 +427,7 @@ assert.equal(manifest.content_in_root,true);
     assert(await apply.isDisabled());
     await page.getByRole("button",{name:"Detect sensors"}).click();
     assert(await apply.isEnabled());
-    await page.locator("summary").click();
+    await page.locator(type + "-editor summary").click();
     await page.getByLabel("Taper begins (%)").fill("100");
     assert(await apply.isDisabled());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
@@ -313,6 +444,6 @@ assert.equal(manifest.content_in_root,true);
       require("node:fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
     assert(functions.length > 20 && covered > 0, "Coverage did not capture the card functions");
     assert.deepEqual(errors,[]);
-    console.log("PASS dashboard card, discovery, editor validation and unavailable readings");
+    console.log("PASS dashboard card, grid history, discovery, editor validation and unavailable readings");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
