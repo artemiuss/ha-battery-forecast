@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.11.0
+
+- During an outage, optionally compare the battery with the [Yasno Outages](docs/schedule.md) schedule. The card shows when power is due back, the expected charge or shortfall, and the average load that would last until then.
+- Show no return time during emergency shutdowns, unscheduled outages or when the schedule is missing, unpublished or already past.
+- Test the comparison at midnight, across days, with delayed sensors and with several addresses in Chromium.
+
+[Compare with v0.10.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.10.0...v0.11.0)
+
 ## v0.10.0
 
 - Record forecast accuracy over 15 minutes, 1 hour, 3 hours and 6 hours in Home Assistant with the dashboard closed. The new `battery_forecast_recorder.yaml` package is optional and only reads entities. Existing files need no changes.

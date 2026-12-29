@@ -43,7 +43,8 @@
     .period{border-top:1px solid var(--divider-color,#e4edf1);padding-top:5px}
     .restoration{margin-top:10px;padding:10px;border-radius:9px;background:var(--secondary-background-color,#eff6f8)}
     .restoration:empty{display:none}
-    .restoration b{font-size:14px;text-align:right;white-space:normal}
+    .restoration b,.schedule b{font-size:14px;text-align:right;white-space:normal}
+    .schedule>*+*{margin-top:6px}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
   function node(tag, text, cls) {
@@ -247,6 +248,9 @@
     root.append(node("p","Select one inverter. Battery power must be negative while charging."));
     for (const [key,label,unit,domains] of fields) root.append(bind(c,key,label,byUnit(editor.ha,unit,domains)));
     root.append(bind(c,"minutes","Average load in minutes (0 uses live power)",windows));
+    const schedules = scheduleSensors(editor.ha);
+    if (schedules.length || c.outage_schedule)
+      root.append(bind(c,"outage_schedule","Outage schedule (optional, Yasno Outages)",schedules));
     for (const [key,text,checked] of [
       ["auto_calibrate","Learn capacity and charge rate from 7 days of history",c.auto_calibrate === true],
       ["remember_errors","Keep completed forecast errors in this browser",c.remember_errors !== false],
@@ -644,6 +648,83 @@
     return rows;
   }
 
+  // Optional outage schedule from the Yasno Outages integration. The card stores
+  // its Electricity sensor and finds the others through the same device.
+  function scheduleSensors(hass) {
+    return Object.keys(hass.entities || {}).filter(id => hass.states[id] &&
+      hass.entities[id].platform === "yasno_outages" &&
+      hass.entities[id].translation_key === "electricity").sort();
+  }
+  // Older browsers know this zone only as Europe/Kiev. Newer ones accept both names.
+  const kyivDay = new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kiev",year:"numeric",month:"2-digit",day:"2-digit"});
+  function scheduledReturn(hass, id, now) {
+    const device = hass.entities?.[id]?.device_id;
+    const read = key => {
+      // A changed outage group can leave unavailable entities on the same device.
+      const ids = Object.keys(hass.entities || {}).filter(other => device &&
+        hass.entities[other].device_id === device && hass.entities[other].translation_key === key);
+      return ids.map(other => hass.states[other]?.state).find(state => state && state !== "unavailable");
+    };
+    const electricity = hass.states[id]?.state;
+    const today = read("status_today"), tomorrow = read("status_tomorrow");
+    if (!electricity || electricity === "unavailable" || !today)
+      return {reason:"Schedule unavailable. Check the Yasno Outages sensors."};
+    if (today === "emergency_shutdowns") return {reason:"Emergency shutdowns. The schedule does not apply."};
+    if (today === "waiting_for_schedule") return {reason:"Today's schedule is not published yet."};
+    if (today !== "schedule_applies" && today !== "no_outages") return {reason:"Today's schedule status is unknown."};
+    // Outside a planned outage both times describe the next one. The sensors
+    // refresh every 15 minutes by default, so also accept an outage that has just begun.
+    const start = Date.parse(read("next_planned_outage")), end = Date.parse(read("next_connectivity"));
+    if (today !== "schedule_applies" || !(electricity === "outage" || (start <= now && start < end)))
+      return {reason:"No outage is scheduled now, so the return time is unknown."};
+    if (!Number.isFinite(end)) return {reason:"The schedule has no return time."};
+    if (end <= now) return {reason:"The scheduled return time has passed.",late:true};
+    // Yasno publishes each Kyiv day separately.
+    const last = kyivDay.format(end - 1), applies = tomorrow === "schedule_applies";
+    // After midnight the statuses can describe yesterday and today until Yasno
+    // and the sensors move on. No sensor gives their date, so wait half an hour.
+    const slotEnd = Date.parse(hass.states[id].attributes?.event_end), day = kyivDay.format(now);
+    if (!applies && (kyivDay.format(now - 1800000) !== day || (slotEnd <= now && kyivDay.format(slotEnd - 1) !== day)))
+      return {reason:"Waiting for the schedule to move to the new day."};
+    if (last !== kyivDay.format(now) && !applies)
+      return {reason:"The outage continues into a day whose schedule does not apply."};
+    return {end,open:last !== kyivDay.format(end) && last === kyivDay.format(now) &&
+      !applies && tomorrow !== "no_outages"};
+  }
+  function schedulePanel(hass, c, {soc,reserve,watts,runtime}) {
+    const now = Date.now(), zone = hass.config?.time_zone;
+    const {reason,late,end,open} = scheduledReturn(hass,c.outage_schedule,now);
+    const panel = group("panel schedule",node("small","Outage schedule"));
+    if (reason) {
+      panel.append(node("div",reason,late ? "warn" : null));
+      return panel;
+    }
+    const day = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric"});
+    const clock = new Intl.DateTimeFormat("en-US",{timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+    const time = (day.format(end) === day.format(now) ? "" : day.format(end) + ", ") + clock.format(end);
+    const hours = (end - now) / 3600000;
+    panel.append(group("line",node("small",open ? "Power off at least until" : "Power due back"),
+      node("b",time + " · " + duration(hours * 60))));
+    if (watts > 0) {
+      const usable = Math.max(soc - reserve,0);
+      if (runtime >= hours) {
+        const left = soc - rateAt(watts,c) * hours;
+        panel.append(node("div","Battery should last until then, with about " + Math.floor(left) + "% left.","accent"));
+        if (usable / rateAt(watts * 1.2,c) < hours)
+          panel.append(node("small","Little margin. It would fall short at +20% load."));
+      } else {
+        panel.append(node("div","Battery falls about " + duration(Math.max(1,(hours - runtime) * 60)) + " short.","warn"));
+        // Round down so that the suggested load really reaches the return time.
+        const limit = Math.floor(usable * c.capacity_wh / 100 / hours / c.loss / 10) * 10;
+        panel.append(node("small",usable / rateAt(limit,c) >= hours ?
+          "Keep the average load under " + limit + " W, at least " + Math.ceil(watts - limit) + " W less." :
+          "Reducing the load alone is not enough."));
+      }
+    }
+    panel.append(node("small",open ? "No schedule applies after that yet." : "Planned time, not a guarantee."));
+    return panel;
+  }
+
   const horizons = [15,60,180,360];
   const horizonLabel = minutes => minutes === 15 ? "15 min" : minutes / 60 + " h";
   function loadScores(card, c) {
@@ -765,6 +846,8 @@
       node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"),
       node("small",Math.round(watts) + " W · " + (avg != null ? minutes + " min average" :
         minutes ? "live load (no average yet)" : "live load"))));
+    if (c.outage_schedule && grid === "off")
+      body.append(schedulePanel(h,c,{soc,reserve,watts,runtime}));
     if (watts > 0 && runtime * 60 >= 1)
       body.append(scenarios(watts,soc-reserve,c),projection(soc,reserve,runtime));
     const score = assess(card,soc,reserve,rate,grid === "off" && power > 0 && watts > 0 &&

@@ -539,6 +539,111 @@ assert.equal(manifest.content_in_root,true);
       Date.now = originalClock;
     });
 
+    // Optional outage schedule. Times are in UTC, Kyiv is two hours ahead.
+    const plan = page.locator(".schedule");
+    const schedule = async (at,sensors = {},{values = {},options = {},zone = "Europe/Kyiv",slotEnd = null} = {}) => {
+      await page.evaluate(([at,sensors,values,options,zone,slotEnd]) => {
+        const all = {electricity:"outage",next_planned_outage:"2026-12-31T06:00:00+00:00",
+          next_connectivity:"2026-12-30T16:00:00+00:00",status_today:"schedule_applies",
+          status_tomorrow:"schedule_applies",...sensors};
+        ha.entities = {};
+        const add = (id,state,key,device = "plan") => {
+          ha.entities[id] = {platform:"yasno_outages",device_id:device,translation_key:key};
+          ha.states[id] = {state,attributes:{}};
+        };
+        // Leftovers of a previous group and a second address must not be read.
+        add("sensor.a_old_status","unavailable","status_today");
+        add("sensor.a_other_status","emergency_shutdowns","status_today","other");
+        add("sensor.a_other_electricity","normal","electricity","other");
+        for (const [key,state] of Object.entries(all)) if (state !== null) add("sensor.plan_" + key,state,key);
+        ha.states["sensor.plan_electricity"].attributes.event_end = slotEnd;
+        Date.now = () => Date.parse(at);
+        ha.config = {time_zone:zone};
+        for (const [key,value] of Object.entries({grid:"off",soc:80,reserve:10,load:1000,power:1000,...values}))
+          ha.states[config[key]].state = String(value);
+        card.setConfig({...config,minutes:0,capacity_wh:10000,loss:1,outage_schedule:"sensor.plan_electricity",...options});
+        card.hass = ha;
+      },[at,sensors,values,options,zone,slotEnd]);
+      return await plan.count() ? plan.innerText() : "";
+    };
+    const noon = "2026-12-30T12:00:00Z";
+    // Absent without the option or while the grid is on.
+    assert.equal(await schedule(noon,{},{options:{outage_schedule:undefined}}),"");
+    assert.equal(await schedule(noon,{},{options:{outage_schedule:""}}),"");
+    assert.equal(await schedule(noon,{},{values:{grid:"on"}}),"");
+
+    // 70 usable points at 10 points per hour against 4 hours.
+    const enough = await schedule(noon);
+    assert.match(enough,/Power due back\s+18:00 · 4 h 00 min\s+Battery should last until then, with about 40% left\.\s+Planned time, not a guarantee/);
+    assert.doesNotMatch(enough,/margin/);
+    assert.match(await schedule(noon,{},{zone:"America/New_York"}),/11:00 · 4 h 00 min/);
+    assert.match(await schedule(noon,{},{values:{soc:50}}),/with about 10% left/);
+    assert.match(await schedule(noon,{},{values:{soc:54}}),/Little margin\. It would fall short at \+20% load/);
+    if (process.env.SCHEDULE_PNG) await schedule(noon,{},{values:{soc:38}});
+    for (const width of [320,360]) {
+      await page.setViewportSize({width,height:800});
+      assert(await host.evaluate(el => [el.shadowRoot.querySelector("ha-card"),el.shadowRoot.querySelector(".schedule")]
+        .every(item => item.scrollWidth <= item.clientWidth)));
+    }
+    if (process.env.SCHEDULE_PNG) await host.screenshot({path:process.env.SCHEDULE_PNG});
+
+    // The suggested load must itself reach the return time.
+    assert.match(await schedule(noon,{},{values:{soc:35}}),
+      /Battery falls about 1 h 30 min short\.\s+Keep the average load under 620 W, at least 380 W less/);
+    assert.match(await schedule(noon,{},{values:{soc:35,load:620}}),/should last/);
+    // The estimate never drains slower than 50 W, so less load cannot help.
+    assert.match(await schedule(noon,{},{values:{soc:11}}),/Reducing the load alone is not enough/);
+    assert.doesNotMatch(await schedule(noon,{},{values:{soc:11}}),/under \d+ W/);
+    assert.match(await schedule(noon,{},{values:{soc:10}}),/falls about 4 h 00 min short\.\s+Reducing the load alone is not enough/);
+    assert.doesNotMatch(await schedule(noon,{},{values:{load:0}}),/Battery|Keep/);
+
+    // Never give a time when the schedule is not in force.
+    for (const [status,message] of [["emergency_shutdowns",/Emergency shutdowns\. The schedule does not apply/],
+      ["waiting_for_schedule",/not published yet/],["unknown",/status is unknown/],["no_outages",/No outage is scheduled now/],
+      ["unavailable",/Schedule unavailable/],[null,/Schedule unavailable/]]) {
+      const shown = await schedule(noon,{status_today:status});
+      assert.match(shown,message);
+      assert.doesNotMatch(shown,/\d:\d\d|Battery/);
+    }
+    assert.match(await schedule(noon,{electricity:"unavailable"}),/Schedule unavailable/);
+    assert.match(await schedule(noon,{next_connectivity:"unknown"}),/no return time/);
+
+    // Outside an outage the sensors describe the next one.
+    const next = {electricity:"normal",next_planned_outage:"2026-12-30T14:00:00+00:00",next_connectivity:"2026-12-30T18:00:00+00:00"};
+    assert.match(await schedule(noon,next),/No outage is scheduled now/);
+    assert.match(await schedule("2026-12-30T14:05:00Z",next),/Power due back\s+20:00 · 3 h 55 min/);
+    assert.match(await schedule("2026-12-30T16:00:00Z"),/scheduled return time has passed/);
+
+    // Days are published separately and end at midnight in Kyiv.
+    const midnight = {next_connectivity:"2026-12-30T22:00:00+00:00"};
+    for (const status of ["waiting_for_schedule","emergency_shutdowns",null]) {
+      const shown = await schedule("2026-12-30T20:00:00Z",{...midnight,status_tomorrow:status});
+      assert.match(shown,/Power off at least until\s+Dec 31, 00:00 · 2 h 00 min\s+Battery should last[\s\S]+No schedule applies after that yet/);
+    }
+    for (const status of ["schedule_applies","no_outages"])
+      assert.match(await schedule("2026-12-30T20:00:00Z",{...midnight,status_tomorrow:status}),/Power due back\s+Dec 31, 00:00/);
+    const across = {next_connectivity:"2026-12-31T00:00:00+00:00"};
+    assert.match(await schedule("2026-12-30T20:00:00Z",across),/Power due back\s+Dec 31, 02:00 · 4 h 00 min/);
+    assert.match(await schedule("2026-12-30T20:00:00Z",{...across,status_tomorrow:"emergency_shutdowns"}),/whose schedule does not apply/);
+    // Just after midnight "today" may still be yesterday, so its status proves nothing.
+    const slotEnd = "2026-12-31T00:00:00+02:00";
+    for (const status of ["waiting_for_schedule","emergency_shutdowns","unknown"]) {
+      const late = {...across,status_tomorrow:status};
+      for (const [at,slot] of [["2026-12-30T22:05:00Z",null],["2026-12-30T22:29:00Z","2026-12-31T02:00:00+02:00"],["2026-12-30T23:10:00Z",slotEnd]]) {
+        const shown = await schedule(at,late,{slotEnd:slot});
+        assert.match(shown,/Waiting for the schedule to move to the new day/);
+        assert.doesNotMatch(shown,/\d:\d\d|Battery/);
+      }
+      assert.match(await schedule("2026-12-30T22:30:00Z",late,{slotEnd:"2026-12-31T02:00:00+02:00"}),/Power due back\s+02:00 · 1 h 30 min/);
+    }
+    assert.match(await schedule("2026-12-30T22:05:00Z",across,{slotEnd}),/Power due back\s+02:00 · 1 h 55 min/);
+    await page.evaluate(() => {
+      Date.now = originalClock;
+      for (const [key,value] of Object.entries({grid:"on",soc:76,load:750,power:-3800})) ha.states[config[key]].state = String(value);
+      editor.setConfig(config);
+      editor.hass = ha;
+    });
+
     await page.evaluate(() => {
       ha.callWS = () => new Promise(resolve => { window.complete = resolve; });
       card.setConfig({...config,auto_calibrate:true});
@@ -560,6 +665,13 @@ assert.equal(manifest.content_in_root,true);
     await optIn.check();
     await apply.click();
     assert.equal(await page.evaluate(() => result.estimate_restoration),true);
+    assert.equal(await page.evaluate(() => result.outage_schedule),undefined);
+    const picker = page.getByLabel(/Outage schedule/);
+    assert.deepEqual(await picker.locator("option").allInnerTexts(),
+      ["Choose…","sensor.a_other_electricity","sensor.plan_electricity"]);
+    await picker.selectOption("sensor.plan_electricity");
+    await apply.click();
+    assert.equal(await page.evaluate(() => result.outage_schedule),"sensor.plan_electricity");
     assert.equal(await page.evaluate(() => result.remember_errors),false);
     assert.equal(await page.evaluate(() => result.auto_calibrate),true);
     assert.equal(await page.evaluate(() => result.type),"custom:" + type);
