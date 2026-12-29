@@ -31,7 +31,10 @@
     .axis :nth-child(2){text-align:center}
     .axis :last-child{text-align:right}
     .score{display:block;margin-top:10px}
-    .score small{display:block}
+    .score .line,.scenarios .line{margin-top:4px}
+    .score b{display:block;margin-top:8px;font-size:14px}
+    .score button{font-size:13px;padding:5px 9px}
+    .scenarios{margin-top:-5px;font-size:14px}
     details{margin:12px 0}summary{cursor:pointer;margin-bottom:10px}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
@@ -142,7 +145,7 @@
   class Card extends HTMLElement {
     static getConfigElement() { return document.createElement(type + "-editor"); }
     static getStubConfig(hass) { return discover(hass ?? {states:{}}); }
-    getCardSize() { return 9; }
+    getCardSize() { return 11; }
     constructor() { super(); this.attachShadow({mode:"open"}); }
     connectedCallback() { this.render(); }
     resetHistory() {
@@ -169,7 +172,7 @@
         validate(this.ha, this.config);
         display(this, body, head);
       } catch (err) {
-        if (this.score) this.score.sample = null;
+        for (const item of this.score?.checks || []) item.sample = null;
         body.append(node("div", err.message, "warn"));
       }
       this.shadowRoot.replaceChildren(style.cloneNode(true), body);
@@ -230,15 +233,19 @@
     root.append(node("p","Select one inverter. Battery power must be negative while charging."));
     for (const [key,label,unit,domains] of fields) root.append(bind(c,key,label,byUnit(editor.ha,unit,domains)));
     root.append(bind(c,"minutes","Average load in minutes (0 uses live power)",windows));
-    const auto = node("input");
-    auto.type = "checkbox";
-    auto.checked = c.auto_calibrate === true;
-    auto.style.cssText = "width:auto;margin:0";
-    const label = node("label","Learn capacity and charge rate from 7 days of history");
-    label.className = "line";
-    label.prepend(auto);
-    auto.onchange = () => { c.auto_calibrate = auto.checked; editor.validate(); };
-    root.append(label);
+    for (const [key,text,checked] of [
+      ["auto_calibrate","Learn capacity and charge rate from 7 days of history",c.auto_calibrate === true],
+      ["remember_errors","Keep completed forecast errors in this browser",c.remember_errors !== false]
+    ]) {
+      const box = node("input");
+      box.type = "checkbox";
+      box.checked = checked;
+      box.style.cssText = "width:auto;margin:0";
+      const label = node("label",text,"line");
+      label.prepend(box);
+      box.onchange = () => { c[key] = box.checked; editor.validate(); };
+      root.append(label);
+    }
     const more = node("details");
     more.append(node("summary","Battery capacity and calibration"));
     for (const [key,label] of settings) more.append(bind(c,key,label,null,true));
@@ -392,38 +399,105 @@
     return plot;
   }
 
-  // Keep the prediction made at the start of each window. Never fit it to later data.
+  function rateAt(watts, c) {
+    return 100 * Math.max(50, watts * c.loss) / c.capacity_wh;
+  }
+  function scenarios(watts, usable, c) {
+    const rows = group("scenarios");
+    for (const [factor,label] of [[1.2,"+20% load"],[0.8,"−20% load"]]) {
+      const load = watts * factor;
+      rows.append(group("line",node("small",label + " · " + Math.round(load) + " W"),
+        node("b",duration(60 * usable / rateAt(load,c)))));
+    }
+    return rows;
+  }
+
+  const horizons = [15,60,180,360];
+  const horizonLabel = minutes => minutes === 15 ? "15 min" : minutes / 60 + " h";
+  function loadScores(card, c) {
+    // Key by the manual settings. Hourly calibration must not reset a pending check.
+    const key = type + ":errors:v1:" + JSON.stringify([card.ha.user?.id,
+      ...fields.map(([field]) => c[field]),Number(c.minutes ?? 15),
+      c.capacity_wh,c.loss,c.auto_calibrate === true]);
+    const state = {key, persistent:c.remember_errors !== false, checks:[]};
+    let saved;
+    if (state.persistent) {
+      try { saved = JSON.parse(localStorage.getItem(key)); }
+      catch (err) { if (!(err instanceof SyntaxError)) state.persistent = false; }
+    }
+    for (const minutes of horizons) {
+      const values = saved?.[minutes];
+      const errors = Array.isArray(values) ?
+        values.slice(-96).filter(n => Number.isFinite(n) && n >= 0 && n <= 100) : [];
+      state.checks.push({minutes,errors});
+    }
+    return state;
+  }
+  function saveScores(state, clear = false) {
+    if (!state.persistent) return;
+    try {
+      if (clear) localStorage.removeItem(state.key);
+      else localStorage.setItem(state.key,JSON.stringify(Object.fromEntries(
+        state.checks.map(({minutes,errors}) => [minutes,errors]))));
+    } catch { state.persistent = false; }
+  }
+
+  // Score fixed predictions independently. Never resume a check across a data gap.
   function assess(card, soc, reserve, rate, eligible) {
-    // Render callbacks can run without a new HA state. Only score incoming observations.
-    const now = card.received, horizon = 15 * 60000;
+    const now = card.received;
     if (!Number.isFinite(now) || Date.now() - now > 90000) eligible = false;
-    const state = card.score ??= {errors:[]};
-    const sample = state.sample;
-    if (!eligible || (sample && (now < sample.last || now - sample.last > 90000 ||
-        reserve !== sample.reserve || soc > sample.soc))) {
-      state.sample = null;
-    } else if (sample) {
-      sample.last = now;
-      sample.soc = soc;
-      if (now >= sample.due) {
-        if (now - sample.due <= 60000) {
-          state.actual = soc;
-          state.predicted = sample.predicted;
-          state.errors.push(Math.abs(sample.predicted - soc));
-          if (state.errors.length > 96) state.errors.shift();
+    const state = card.score;
+    let completed = false;
+    for (const item of state.checks) {
+      const {minutes,errors,sample} = item;
+      if (!eligible || (sample && (now < sample.last || now - sample.last > 90000 ||
+          reserve !== sample.reserve || soc > sample.soc))) {
+        item.sample = null;
+      } else if (sample) {
+        sample.last = now;
+        sample.soc = soc;
+        if (now >= sample.due) {
+          if (now - sample.due <= 60000) {
+            state.last = {minutes,actual:soc,predicted:sample.predicted};
+            errors.push(Math.abs(sample.predicted - soc));
+            if (errors.length > 96) errors.shift();
+            completed = true;
+          }
+          item.sample = null;
         }
-        state.sample = null;
       }
+      const predicted = soc - rate * minutes / 60;
+      if (eligible && !item.sample && !card.pending && !card.calibrating && predicted >= reserve)
+        item.sample = {last:now,due:now + minutes * 60000,predicted,reserve,soc};
     }
-    if (eligible && !state.sample && !card.pending && !card.calibrating && soc - rate / 4 >= reserve) {
-      state.sample = {last:now, due:now + horizon, predicted:soc - rate / 4, reserve, soc};
+    if (completed) saveScores(state);
+    if (!state.checks.some(item => item.errors.length || item.sample)) return null;
+    const panel = group("score");
+    if (state.last) {
+      const {minutes,actual,predicted} = state.last;
+      panel.append(node("small","Last " + horizonLabel(minutes) + " forecast " +
+        predicted.toFixed(1) + "% · actual " + actual + "%"));
     }
-    const count = state.errors.length;
-    if (!count) return state.sample ? node("small","Checking the 15 min forecast…","score") : null;
-    const mean = state.errors.reduce((a,b) => a + b,0) / count;
-    return group("score",node("small","Last 15 min forecast " + state.predicted.toFixed(1) +
-      "% · actual " + state.actual + "%"),node("small","Mean absolute error " +
-      mean.toFixed(1) + " pp · " + count + (count === 1 ? " check" : " checks")));
+    const hasErrors = state.checks.some(item => item.errors.length);
+    if (hasErrors) panel.append(node("b","Mean absolute error"));
+    for (const {minutes,errors,sample} of state.checks) {
+      const count = errors.length;
+      if (!count && !sample) continue;
+      const mean = count ? errors.reduce((a,b) => a+b,0) / count : null;
+      panel.append(group("line",node("small",horizonLabel(minutes)),node("small",count ?
+        mean.toFixed(1) + " pp · " + count + (count === 1 ? " check" : " checks") :
+        "Checking " + sample.predicted.toFixed(1) + "%")));
+    }
+    if (hasErrors) {
+      const clear = button("Clear history",() => {
+        saveScores(state,true);
+        for (const item of state.checks) item.errors = [];
+        state.last = null;
+        card.render();
+      });
+      panel.append(group("line",node("small",state.persistent ? "This browser" : "This session"),clear));
+    }
+    return panel;
   }
 
   function display(card, body, head) {
@@ -433,6 +507,7 @@
     check(["on","off"].includes(grid), "Grid reading unavailable.");
     check([soc,reserve].every(v => v !== null && v >= 0 && v <= 100), "Check battery and reserve readings.");
     check(live !== null && live >= 0, "House load unavailable.");
+    card.score ??= loadScores(card,c);
     if (c.auto_calibrate === true) {
       if (!card.calibration && !card.calibrating) void calibrate(card,c);
       const learned = card.calibration;
@@ -447,7 +522,7 @@
     if (minutes && !card.pending && !card.history) updateHistory(card, minutes);
     const avg = card.history?.watts;
     const watts = avg ?? live;
-    const rate = 100 * Math.max(50, watts * c.loss) / c.capacity_wh;
+    const rate = rateAt(watts,c);
     const runtime = Math.max(soc - reserve,0) / rate;
     const full = soc === 100 ? 0 : power === null || power >= -50 ? null : soc < c.knee ?
       c.correction * (c.knee - soc) * c.wh_per_percent * 60 / -power + c.tail_min :
@@ -458,7 +533,8 @@
       node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"),
       node("small",Math.round(watts) + " W · " + (avg != null ? minutes + " min average" :
         minutes ? "live load (no average yet)" : "live load"))));
-    if (watts > 0 && runtime * 60 >= 1) body.append(projection(soc,reserve,runtime));
+    if (watts > 0 && runtime * 60 >= 1)
+      body.append(scenarios(watts,soc-reserve,c),projection(soc,reserve,runtime));
     const score = assess(card,soc,reserve,rate,grid === "off" && power > 0 && watts > 0 &&
       h.connected !== false);
     if (score) body.append(score);

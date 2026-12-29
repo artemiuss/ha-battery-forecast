@@ -13,6 +13,8 @@ assert.equal(manifest.content_in_root,true);
     const errors = [];
     page.setDefaultTimeout(5000);
     page.on("pageerror",err => errors.push(err.message));
+    await page.route("https://test.invalid/",route => route.fulfill({contentType:"text/html",body:"<!doctype html>"}));
+    await page.goto("https://test.invalid/");
     await page.setContent('<body style="margin:14px;background:#eff4f7"></body>');
     await page.coverage.startJSCoverage({reportAnonymousScripts:true});
     await page.addScriptTag({path:path.resolve(__dirname, "..", manifest.filename)});
@@ -89,6 +91,9 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await text(),/12 h 20 min/);
     assert.match(await text(),/1 h 01 min/);
     assert.match(await text(),/15 min average/);
+    const scenarios = page.locator(".scenarios");
+    assert.match(await scenarios.innerText(),/\+20% load · 864 W\s+10 h 17 min/);
+    assert.match(await scenarios.innerText(),/−20% load · 576 W\s+15 h 25 min/);
     // Render the shipped component at a narrow viewport in both color schemes.
     const host = page.locator(type);
     for (const mode of ["light","dark"]) {
@@ -120,12 +125,11 @@ assert.equal(manifest.content_in_root,true);
       for (let i=1;i<=15;i++) advance(1,{load:1200,soc:80-Math.floor(i/5)});
     });
     assert.match(await text(),/forecast 78.0% · actual 77%/);
-    assert.match(await text(),/Mean absolute error 1.0 pp · 1 check/);
+    assert.match(await text(),/Mean absolute error\s+15 min\s+1.0 pp · 1 check/);
     await page.evaluate(() => {
       for (let i=1;i<=15;i++) advance(1,{soc:77-Math.floor(i/5)});
     });
-    assert.match(await text(),/Mean absolute error 0.5 pp · 2 checks/);
-    if (process.env.SCORE_PNG) await host.screenshot({path:process.env.SCORE_PNG});
+    assert.match(await text(),/Mean absolute error\s+15 min\s+0.5 pp · 2 checks/);
     await page.evaluate(() => {
       // Fifteen minutes pass without new HA data. Local rerenders cannot fill the gap.
       advance(15);
@@ -144,6 +148,67 @@ assert.equal(manifest.content_in_root,true);
     assert.equal(await host.locator(".projection").count(),0);
     await page.evaluate(() => advance(1,{soc:76,load:0}));
     assert.equal(await host.locator(".projection").count(),0);
+    assert.equal(await scenarios.count(),0);
+    // Sample error histories stay separate for each load window and user.
+    await page.evaluate(() => {
+      window.longConfig = {...config,minutes:0,capacity_wh:10000,loss:1};
+      advance(0,{grid:"on",soc:80,power:400,load:400});
+      card.setConfig(longConfig);
+    });
+    assert.match(await text(),/0.5 pp · 2 checks/);
+    await host.getByRole("button",{name:"Clear history"}).click();
+    assert.doesNotMatch(await text(),/Mean absolute/);
+    await page.evaluate(() => {
+      advance(0,{grid:"off"});
+      for(let i=1;i<=360;i++) advance(1,{load:500,soc:80-Math.floor(i/12)});
+    });
+    const score = host.locator(".score");
+    assert.match(await score.innerText(),/Last 6 h forecast 56.0% · actual 50%/);
+    for (const [h,value] of [["15 min","24 checks"],["1 h","0.2 pp · 6 checks"],
+      ["3 h","1.5 pp · 2 checks"],["6 h","6.0 pp · 1 check"]]) {
+      assert.match(await score.locator(".line").filter({hasText:h}).innerText(),new RegExp(value));
+    }
+    if (process.env.SCORE_PNG) await host.screenshot({path:process.env.SCORE_PNG});
+    await page.evaluate(() => {
+      advance(0,{grid:"on"});
+      card.remove();
+      document.body.prepend(card);
+    });
+    assert.match(await score.innerText(),/6.0 pp · 1 check/);
+    assert.doesNotMatch(await score.innerText(),/actual|Checking/);
+    await page.evaluate(() => card.setConfig({...longConfig,minutes:5}));
+    assert.doesNotMatch(await text(),/Mean absolute/);
+    await page.evaluate(() => card.setConfig({...longConfig,remember_errors:false}));
+    assert.doesNotMatch(await text(),/Mean absolute/);
+    await page.evaluate(() => {
+      const key = card.score.key;
+      localStorage.setItem(key,"malformed");
+      card.setConfig(longConfig);
+      advance(0,{grid:"off"});
+      for (let i=1;i<=59;i++) advance(1);
+      advance(1,{reserve:11});
+      advance(1,{reserve:10});
+    });
+    assert.doesNotMatch(await text(),/1 h\s+[0-9.]+ pp/);
+    await page.evaluate(() => {
+      advance(1,{grid:"on"});
+      localStorage.setItem(card.score.key,JSON.stringify({15:Array(99).fill(1),60:[-1,null,101,"2"],180:{}}));
+      card.setConfig(longConfig);
+    });
+    assert.match(await text(),/1.0 pp · 96 checks/);
+    assert.doesNotMatch(await score.innerText(),/1 h/);
+    await page.evaluate(() => {
+      localStorage.clear();
+      Object.defineProperty(window,"localStorage",{configurable:true,get(){ throw new DOMException("blocked","SecurityError"); }});
+      card.setConfig(longConfig);
+      advance(0,{grid:"off"});
+      for(let i=1;i<=15;i++) advance(1);
+    });
+    assert.match(await text(),/This session/);
+    await page.evaluate(() => {
+      delete window.localStorage;
+      advance(0,{soc:76});
+    });
     await page.evaluate(() => {
       advance(0,{load:750,power:-3800,grid:"on"});
       restoreClock();
@@ -221,8 +286,10 @@ assert.equal(manifest.content_in_root,true);
     assert.doesNotMatch(await text(),/discharge|manual capacity/);
     const apply = page.getByRole("button",{name:"Apply settings"});
     assert(await apply.isEnabled());
-    await page.getByRole("checkbox").check();
+    await page.getByRole("checkbox",{name:/Learn capacity/}).check();
+    await page.getByRole("checkbox",{name:/Keep completed/}).uncheck();
     await apply.click();
+    assert.equal(await page.evaluate(() => result.remember_errors),false);
     assert.equal(await page.evaluate(() => result.auto_calibrate),true);
     assert.equal(await page.evaluate(() => result.type),"custom:" + type);
     await page.locator("select").first().selectOption("");

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.0
+
+- Compare backup time at 20% higher and lower demand with the same reserve and losses.
+- Track fixed charge forecasts over 15 minutes, 1 hour, 3 hours and 6 hours independently.
+- Keep up to 96 completed errors per horizon in this browser. Clear results on the card or keep results in memory in the editor.
+- Test long outages, changing demand, interruptions, storage failures, reloads and configuration changes in Chromium.
+
+[Compare with v0.7.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.7.0...v0.8.0)
+
 ## v0.7.0
 
 - Plot the discharge projection to the configured reserve at constant load.

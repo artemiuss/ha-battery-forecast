@@ -16,11 +16,21 @@ Answer two questions with the same set of sensors. How long could the house run 
 
 The chart shows the charge now, halfway through the estimated runtime and at the configured reserve. The horizontal axis shows elapsed time. The line assumes constant household demand and no incoming energy. It uses the same averaging window, capacity and loss settings as the runtime estimate. It disappears when there is no load or less than a minute of backup remains.
 
-![Simulated discharge and two completed checks](docs/forecast-error.png)
+### How much does the load matter?
 
-During an outage the card records a prediction of the battery percentage **15 minutes ahead**. After that interval it compares the original prediction with the reported charge. For example, a forecast of 78% and an observed 77% give an absolute error of one percentage point (pp). The mean uses up to 96 completed, non-overlapping checks. It measures charge error at that horizon. Total runtime error is a separate metric.
+The two rows under the runtime estimate show how long the same battery would last with **20% more** or **20% less** demand. For example, 720 W becomes 864 W or 576 W. Both scenarios use the selected load window, reserve, losses and 50 W minimum draw. They show sensitivity to a fixed change in consumption. Actual runtime can fall outside this range.
 
-The card needs positive discharge power and enough backup to cover the interval. Grid restoration, invalid readings, charging, a rise in reported charge, a reserve change or an observation gap over 90 seconds interrupt a check. The first observation within one minute after the deadline supplies the result. No extra Recorder queries are needed. Comparisons live in memory only and reset when the card disconnects or its configuration changes.
+### Checking accuracy
+
+![Simulated outage with four forecast horizons](docs/forecast-error.png)
+
+During an outage the card predicts battery charge **15 minutes, 1 hour, 3 hours and 6 hours ahead**. It starts each check only if the current estimate reaches that horizon above or at reserve. Each prediction stays fixed as load changes. The first observation within a minute after the deadline supplies the result.
+
+The card reports mean absolute error in percentage points (pp). A forecast of 78% and an observed 77% give an error of 1 pp. Each horizon has its own count and uses its latest 96 completed checks, with no overlap within that horizon. Consider the count when interpreting long forecasts. This measures error in remaining charge. It cannot tell you the exact time of shutdown.
+
+Keep the card open and connected during discharge. Grid restoration, charging, nonpositive discharge power, invalid readings, rising charge, a reserve change or an observation gap over 90 seconds interrupt a check. Reloading the card discards unfinished checks. The checks require no extra Recorder queries.
+
+**Clear history** removes the results for the current configuration. By default the browser stores only the completed absolute errors in local storage, keyed by Home Assistant user, entity IDs, averaging window, capacity, loss multiplier and calibration mode. Other browsers have separate histories. To keep results in memory only, clear existing results first and turn off **Keep completed forecast errors in this browser** in the editor (or set `remember_errors: false`). If browser storage is blocked or full, scoring continues for the session.
 
 ## Sensor compatibility
 
