@@ -25,6 +25,13 @@
     button.primary{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
     .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     .panel{padding:15px;border-radius:12px;background:var(--secondary-background-color,#eff6f8);margin:14px 0}
+    .projection{margin-top:14px;color:var(--primary-color,#087b79)}
+    .projection svg{display:block;width:100%;height:66px}
+    .axis{display:grid;grid-template-columns:repeat(3,1fr);margin-top:5px;font-size:13px}
+    .axis :nth-child(2){text-align:center}
+    .axis :last-child{text-align:right}
+    .score{display:block;margin-top:10px}
+    .score small{display:block}
     details{margin:12px 0}summary{cursor:pointer;margin-bottom:10px}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
@@ -135,10 +142,11 @@
   class Card extends HTMLElement {
     static getConfigElement() { return document.createElement(type + "-editor"); }
     static getStubConfig(hass) { return discover(hass ?? {states:{}}); }
-    getCardSize() { return 5; }
+    getCardSize() { return 9; }
     constructor() { super(); this.attachShadow({mode:"open"}); }
     connectedCallback() { this.render(); }
     resetHistory() {
+      this.score = null;
       clearTimeout(this.timer);
       clearTimeout(this.recheck);
       this.calibration = this.calibrating = null;
@@ -150,7 +158,7 @@
       this.config = config;
       this.render();
     }
-    set hass(value) { this.ha = value; this.render(); }
+    set hass(value) { this.ha = value; this.received = Date.now(); this.render(); }
     render() {
       if (!this.config || !this.ha || !this.isConnected) return;
       const body = node("ha-card");
@@ -161,6 +169,7 @@
         validate(this.ha, this.config);
         display(this, body, head);
       } catch (err) {
+        if (this.score) this.score.sample = null;
         body.append(node("div", err.message, "warn"));
       }
       this.shadowRoot.replaceChildren(style.cloneNode(true), body);
@@ -357,6 +366,66 @@
     const m = Math.round(minutes);
     return Math.floor(m / 60) + " h " + String(m % 60).padStart(2,"0") + " min";
   }
+  function projection(soc, reserve, hours) {
+    const plot = node("div",null,"projection");
+    const middle = (soc + reserve) / 2;
+    const pct = n => Number(n.toFixed(1)) + "%";
+    const labels = group("axis",node("b",pct(soc)),node("b",pct(middle)),node("b",pct(reserve)));
+    const elapsed = duration(hours * 60);
+    plot.setAttribute("role","img");
+    plot.setAttribute("aria-label","At constant load, " + pct(soc) + " now, " + pct(middle) +
+      " after " + duration(hours * 30) + ", reserve " + pct(reserve) + " after " + elapsed);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 300 70");
+    svg.setAttribute("preserveAspectRatio","none");
+    function shape(tag, attrs) {
+      const el = document.createElementNS(svg.namespaceURI,tag);
+      for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+      svg.append(el);
+    }
+    shape("path",{d:"M5 6 L295 64 H5 Z",fill:"currentColor",opacity:0.12});
+    shape("path",{d:"M5 64 H295 M150 35 V64",stroke:"currentColor",opacity:0.65,"stroke-dasharray":"4 4"});
+    shape("path",{d:"M5 6 L295 64",stroke:"currentColor","stroke-width":2.5});
+    for (const [cx,cy] of [[5,6],[150,35],[295,64]]) shape("circle",{cx,cy,r:4,fill:"currentColor"});
+    plot.append(node("small","Projected charge · constant load"),labels,svg,
+      group("axis",node("small","Now"),node("small",duration(hours * 30)),node("small",elapsed)));
+    return plot;
+  }
+
+  // Keep the prediction made at the start of each window. Never fit it to later data.
+  function assess(card, soc, reserve, rate, eligible) {
+    // Render callbacks can run without a new HA state. Only score incoming observations.
+    const now = card.received, horizon = 15 * 60000;
+    if (!Number.isFinite(now) || Date.now() - now > 90000) eligible = false;
+    const state = card.score ??= {errors:[]};
+    const sample = state.sample;
+    if (!eligible || (sample && (now < sample.last || now - sample.last > 90000 ||
+        reserve !== sample.reserve || soc > sample.soc))) {
+      state.sample = null;
+    } else if (sample) {
+      sample.last = now;
+      sample.soc = soc;
+      if (now >= sample.due) {
+        if (now - sample.due <= 60000) {
+          state.actual = soc;
+          state.predicted = sample.predicted;
+          state.errors.push(Math.abs(sample.predicted - soc));
+          if (state.errors.length > 96) state.errors.shift();
+        }
+        state.sample = null;
+      }
+    }
+    if (eligible && !state.sample && !card.pending && !card.calibrating && soc - rate / 4 >= reserve) {
+      state.sample = {last:now, due:now + horizon, predicted:soc - rate / 4, reserve, soc};
+    }
+    const count = state.errors.length;
+    if (!count) return state.sample ? node("small","Checking the 15 min forecast…","score") : null;
+    const mean = state.errors.reduce((a,b) => a + b,0) / count;
+    return group("score",node("small","Last 15 min forecast " + state.predicted.toFixed(1) +
+      "% · actual " + state.actual + "%"),node("small","Mean absolute error " +
+      mean.toFixed(1) + " pp · " + count + (count === 1 ? " check" : " checks")));
+  }
+
   function display(card, body, head) {
     const h = card.ha, c = {...defaults, ...card.config};
     const soc = reading(h,c.soc), reserve = reading(h,c.reserve);
@@ -378,7 +447,8 @@
     if (minutes && !card.pending && !card.history) updateHistory(card, minutes);
     const avg = card.history?.watts;
     const watts = avg ?? live;
-    const runtime = c.capacity_wh * Math.max(soc - reserve,0) / 100 / Math.max(50, watts * c.loss);
+    const rate = 100 * Math.max(50, watts * c.loss) / c.capacity_wh;
+    const runtime = Math.max(soc - reserve,0) / rate;
     const full = soc === 100 ? 0 : power === null || power >= -50 ? null : soc < c.knee ?
       c.correction * (c.knee - soc) * c.wh_per_percent * 60 / -power + c.tail_min :
       c.tail_min * (100 - soc) / (100 - c.knee);
@@ -388,6 +458,10 @@
       node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"),
       node("small",Math.round(watts) + " W · " + (avg != null ? minutes + " min average" :
         minutes ? "live load (no average yet)" : "live load"))));
+    if (watts > 0 && runtime * 60 >= 1) body.append(projection(soc,reserve,runtime));
+    const score = assess(card,soc,reserve,rate,grid === "off" && power > 0 && watts > 0 &&
+      h.connected !== false);
+    if (score) body.append(score);
     body.append(group("line",node("small","Time to full"),node("b",full === null ?
       (power === null ? "Unavailable" : "Not charging") : full === 0 ? "Full" : duration(full))));
     if (c.auto_calibrate === true)

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0
+
+- Plot the discharge projection to the configured reserve at constant load.
+- Compare 15-minute charge predictions with later observations during an outage. Show mean absolute error and the number of completed checks in the current session.
+- Test changing loads, interruptions, session resets and mobile layouts.
+
+[Compare with v0.6.1](https://github.com/artemiuss/ha-battery-forecast/compare/v0.6.1...v0.7.0)
+
 ## v0.6.1
 
 - Recognize additional GoodWe and Fronius naming patterns and leave conflicting battery sources for manual review.

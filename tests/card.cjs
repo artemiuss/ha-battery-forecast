@@ -104,6 +104,53 @@ assert.equal(manifest.content_in_root,true);
         await host.screenshot({path:path.join(process.env.GALLERY, type + "-" + mode + ".png")});
       }
     }
+    assert.match(await host.locator(".projection").getAttribute("aria-label"),/76% now, 43% after 6 h 10 min, reserve 10% after 12 h 20 min/);
+    await page.evaluate(() => {
+      const realNow = Date.now;
+      let now = realNow();
+      Date.now = () => now;
+      window.advance = (minutes, values = {}) => {
+        now += minutes * 60000;
+        for (const [key,value] of Object.entries(values)) ha.states[config[key]].state = String(value);
+        card.hass = ha;
+      };
+      window.restoreClock = () => { Date.now = realNow; };
+      card.setConfig({...config, minutes:0, capacity_wh:10000, loss:1});
+      advance(0,{soc:80, grid:"off", load:800, power:800});
+      for (let i=1;i<=15;i++) advance(1,{load:1200,soc:80-Math.floor(i/5)});
+    });
+    assert.match(await text(),/forecast 78.0% · actual 77%/);
+    assert.match(await text(),/Mean absolute error 1.0 pp · 1 check/);
+    await page.evaluate(() => {
+      for (let i=1;i<=15;i++) advance(1,{soc:77-Math.floor(i/5)});
+    });
+    assert.match(await text(),/Mean absolute error 0.5 pp · 2 checks/);
+    if (process.env.SCORE_PNG) await host.screenshot({path:process.env.SCORE_PNG});
+    await page.evaluate(() => {
+      // Fifteen minutes pass without new HA data. Local rerenders cannot fill the gap.
+      advance(15);
+      ha.connected = false;
+      advance(1);
+      ha.connected = true;
+      advance(1,{power:-100});
+      for (let i=0;i<14;i++) advance(1,{power:100});
+      advance(1,{grid:"on"});
+      advance(1,{grid:"off"});
+      advance(1,{soc:"unavailable"});
+      for (let i=0;i<14;i++) advance(1,{soc:70});
+    });
+    assert.match(await text(),/0.5 pp · 2 checks/);
+    await page.evaluate(() => advance(1,{soc:10}));
+    assert.equal(await host.locator(".projection").count(),0);
+    await page.evaluate(() => advance(1,{soc:76,load:0}));
+    assert.equal(await host.locator(".projection").count(),0);
+    await page.evaluate(() => {
+      advance(0,{load:750,power:-3800,grid:"on"});
+      restoreClock();
+      card.setConfig(config);
+    });
+    assert.doesNotMatch(await text(),/Mean absolute error/);
+    await page.waitForTimeout(100);
     if (process.env.CARD_PNG) await page.locator(type).screenshot({path:process.env.CARD_PNG});
     await page.evaluate(() => {
       ha.states["sensor.inverter_battery"].state = "unavailable";

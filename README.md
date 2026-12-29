@@ -12,6 +12,16 @@ Answer two questions with the same set of sensors. How long could the house run 
 
 ![Battery Forecast with simulated readings](docs/preview.png)
 
+## Discharge projection and forecast error
+
+The chart shows the charge now, halfway through the estimated runtime and at the configured reserve. The horizontal axis shows elapsed time. The line assumes constant household demand and no incoming energy. It uses the same averaging window, capacity and loss settings as the runtime estimate. It disappears when there is no load or less than a minute of backup remains.
+
+![Simulated discharge and two completed checks](docs/forecast-error.png)
+
+During an outage the card records a prediction of the battery percentage **15 minutes ahead**. After that interval it compares the original prediction with the reported charge. For example, a forecast of 78% and an observed 77% give an absolute error of one percentage point (pp). The mean uses up to 96 completed, non-overlapping checks. It measures charge error at that horizon. Total runtime error is a separate metric.
+
+The card needs positive discharge power and enough backup to cover the interval. Grid restoration, invalid readings, charging, a rise in reported charge, a reserve change or an observation gap over 90 seconds interrupt a check. The first observation within one minute after the deadline supplies the result. No extra Recorder queries are needed. Comparisons live in memory only and reset when the card disconnects or its configuration changes.
+
 ## Sensor compatibility
 
 Browser tests use synthetic profiles based on Home Assistant sensor conventions. These checks cover naming, units and mapping. Confirm readings on your own hardware.
