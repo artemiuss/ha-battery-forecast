@@ -403,7 +403,141 @@ assert.equal(manifest.content_in_root,true);
     });
     assert.match(await records.innerText(),/Grid history unavailable/);
     assert.match(await text(),/live load/);
-    await page.evaluate(() => { Date.now = originalClock; });
+
+    // Experimental restoration estimate. Minutes are relative to the snapshot.
+    const box = outages.locator(".restoration");
+    const outage = async (grid,{live = "off",base = "2026-12-29T19:00:00Z",zone = "America/New_York",
+      offset = 0,options = {estimate_restoration:true}} = {}) => {
+      await page.evaluate(([grid,live,base,zone,offset,options]) => {
+        window.clock = window.snapshotEnd = Date.parse(base);
+        Date.now = () => clock;
+        const iso = minutes => new Date(clock + (minutes + offset) * 60000).toISOString()
+          .replace("Z","+" + String(offset / 60).padStart(2,"0") + ":00");
+        const rows = grid.map(([minutes,state]) => ({entity_id:config.grid,state,last_changed:iso(minutes)}));
+        const known = grid.filter(([minutes]) => minutes <= 0);
+        const last = known[known.length-1];
+        // Drain about five points per hour while the grid is off.
+        const charge = known.map(([minutes,state],i) => [minutes,
+          state === "on" && i ? 79 - Math.round((minutes - known[i-1][0]) / 12) : 79]);
+        rows.push(...[...charge,[0,76]].map(([minutes,soc]) =>
+          ({entity_id:config.soc,state:String(soc),last_changed:iso(minutes)})));
+        Object.assign(ha.states[config.grid],{state:live,last_changed:iso(last[0])});
+        ha.connected = true;
+        ha.connection = {};
+        ha.config = {time_zone:zone};
+        window.queries = [];
+        ha.callApi = async (method,url) => { queries.push(url); return [rows]; };
+        card.setConfig({...config,minutes:0,...options});
+        card.hass = ha;
+      },[grid,live,base,zone,offset,options]);
+      await toggle.click();
+      await records.locator(":scope > *").first().waitFor();
+      return box.innerText();
+    };
+    // Move the clock with a new live reading and without a new history request.
+    const at = async (minutes,grid = {}) => {
+      await page.evaluate(([minutes,grid]) => {
+        clock = snapshotEnd + minutes * 60000;
+        Object.assign(ha.states[config.grid],grid);
+        card.hass = ha;
+      },[minutes,grid]);
+      return box.innerText();
+    };
+    const past = lengths => [[-11000,"on"],...lengths.flatMap((length,i) =>
+      [[-9000 + i*800,"off"],[-9000 + i*800 + length,"on"]])];
+    const usual = past([180,20,90,700,60,210,120,150]);
+    const now = [-30,"off"];
+
+    // Off by default and absent while the grid is on.
+    assert.equal(await outage([...usual,now],{options:{}}),"");
+    assert.equal(await outage(usual,{live:"on"}),"");
+    assert.match(await records.innerText(),/8 periods/);
+
+    // Seven of eight outages exceed 30 minutes. A row after the snapshot must
+    // not reveal the outcome.
+    const expected = await outage([...usual,now,[45,"on"]]);
+    assert.match(expected,/^Experimental restoration estimate/);
+    assert.match(expected,/lasted a further\s+about 1 h 00 min – 3 h 00 min\s+Half within another\s+about 2 h 00 min/);
+    assert.match(expected,/Middle half of the 7 past outages that lasted longer than this one so far, out of 8 fully observed/);
+    assert.match(expected,/not a schedule\. Power may return sooner or much later/);
+    assert.doesNotMatch(expected,/\d:\d\d/);
+    for (const width of [320,360]) {
+      await page.setViewportSize({width,height:800});
+      assert(await host.evaluate(el => {
+        const fits = item => item.scrollWidth <= item.clientWidth;
+        return fits(el.shadowRoot.querySelector("ha-card")) && fits(el.shadowRoot.querySelector(".restoration"));
+      }));
+    }
+    await at(0,{state:"off"});
+    await page.evaluate(() => {
+      ha.states[config.power].state = "750";
+      card.hass = ha;
+    });
+    assert.equal(await box.innerText(),expected);
+    if (process.env.RESTORATION_PNG) await host.screenshot({path:process.env.RESTORATION_PNG});
+    await page.evaluate(() => { ha.states[config.power].state = "-3800"; });
+
+    // Elapsed time keeps moving between snapshots. Round the range outwards.
+    assert.match(await at(5),/about 0 h 50 min – 3 h 00 min\s+Half within another\s+about 2 h 00 min/);
+    assert.match(await at(30),/No estimate\s+.*: 6 of 8\. At least 7 are needed/);
+    assert.match(await at(670),/No estimate\s+This outage has outlasted every fully observed past outage \(8\)/);
+    assert.equal(await at(671,{state:"on"}),"");
+    assert.equal(await at(672,{state:"unavailable"}),"");
+    assert.equal(await page.evaluate(() => queries.length),1);
+
+    // Interpolate between neighbors. One extreme outage cannot move the range.
+    assert.match(await outage([...usual,[-10,"off"]]),/about 0 h 50 min – 3 h 20 min\s+Half within another\s+about 2 h 10 min/);
+    assert.equal(await outage([...past([180,20,90,240,60,210,120,150]),now]),expected);
+    // Identical durations still give a range, and short remainders have no lower bound.
+    assert.match(await outage([...past(Array(7).fill(90)),now]),/about 1 h 00 min – 1 h 10 min/);
+    assert.match(await outage([...past(Array(7).fill(32)),now]),/up to about 0 h 10 min/);
+
+    // The result depends on elapsed time, not on the display zone, timestamp
+    // offset or a daylight saving change during the outage.
+    assert.equal(await outage([...usual,now],{zone:"Pacific/Auckland",offset:120}),expected);
+    assert.equal(await outage([...usual,now],{base:"2026-11-01T06:15:00Z"}),expected);
+
+    // Sparse history, gaps on either side and the ongoing outage never count.
+    const sparse = past([60,90,120,150,180,210]);
+    assert.match(await outage([...sparse,now]),/No estimate\s+.*: 6 of 6\./);
+    assert.match(await outage([...sparse,[-2000,"off"],[-1900,"unknown"],[-1800,"off"],[-1700,"on"],now]),
+      /No estimate\s+.*: 6 of 6\./);
+    assert.match(await records.innerText(),/9 periods/);
+    assert.match(await outage([[-11000,"on"],now]),/No estimate\s+No past outage was observed/);
+    assert.match(await outage([...usual,[-40,"unknown"],now]),/No estimate\s+The start of this outage is unknown/);
+
+    // The grid failed, or returned and failed again, after the snapshot.
+    const later = {state:"off",last_changed:"2026-12-29T19:04:00Z"};
+    await outage(usual,{live:"on"});
+    assert.match(await at(5,later),/No estimate\s+This outage is not in the loaded history yet/);
+    await outage([...usual,now]);
+    assert.match(await at(5,later),/No estimate\s+This outage is not in the loaded history yet/);
+
+    // Live data stops, the connection drops or the browser clock moves back.
+    await page.evaluate(() => {
+      window.originalTimeout = window.setTimeout;
+      window.setTimeout = (fn,ms,...args) => {
+        if (ms === 30000) window.tick = fn;
+        return originalTimeout(fn,ms,...args);
+      };
+    });
+    assert.equal(await outage([...usual,now]),expected);
+    await page.evaluate(() => { clock += 91000; tick(); });
+    assert.match(await box.innerText(),/No estimate\s+The live grid reading or browser clock is out of date/);
+    assert.match(await at(2),/lasted a further/);
+    await page.evaluate(() => { ha.connected = false; card.hass = ha; });
+    assert.match(await box.innerText(),/out of date/);
+    await page.evaluate(() => { ha.connected = true; });
+    assert.match(await at(-1),/out of date/);
+    await toggle.click();
+    await page.evaluate(() => { tick(); window.setTimeout = originalTimeout; });
+    assert.equal(await box.evaluate(el => el.childElementCount),0);
+    assert.equal(await page.evaluate(() => queries.length),1);
+    await page.evaluate(() => {
+      ha.states[config.grid].state = "on";
+      ha.callApi = originalApi;
+      Date.now = originalClock;
+    });
 
     await page.evaluate(() => {
       ha.callWS = () => new Promise(resolve => { window.complete = resolve; });
@@ -419,7 +553,13 @@ assert.equal(manifest.content_in_root,true);
     assert(await apply.isEnabled());
     await page.getByRole("checkbox",{name:/Learn capacity/}).check();
     await page.getByRole("checkbox",{name:/Keep completed/}).uncheck();
+    const optIn = page.getByRole("checkbox",{name:/experimental grid restoration estimate/});
+    assert(!await optIn.isChecked());
     await apply.click();
+    assert.notEqual(await page.evaluate(() => result.estimate_restoration),true);
+    await optIn.check();
+    await apply.click();
+    assert.equal(await page.evaluate(() => result.estimate_restoration),true);
     assert.equal(await page.evaluate(() => result.remember_errors),false);
     assert.equal(await page.evaluate(() => result.auto_calibrate),true);
     assert.equal(await page.evaluate(() => result.type),"custom:" + type);

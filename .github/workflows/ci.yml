@@ -30,7 +30,9 @@ jobs:
       - name: Install Home Assistant Core
         run: python -m pip install --disable-pip-version-check "homeassistant==${{ matrix.ha }}"
       - name: Run regression tests
-        run: python -B tests/test_forecast.py
+        run: |
+          python -B tests/test_forecast.py
+          python -B tests/test_recorder.py
       - name: Build and test the offline setup page in Chromium
         run: |
           python -B tools/build_setup.py

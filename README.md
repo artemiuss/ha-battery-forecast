@@ -28,9 +28,56 @@ During an outage the card predicts battery charge **15 minutes, 1 hour, 3 hours 
 
 The card reports mean absolute error in percentage points (pp). A forecast of 78% and an observed 77% give an error of 1 pp. Each horizon has its own count and uses its latest 96 completed checks, with no overlap within that horizon. Consider the count when interpreting long forecasts. This measures error in remaining charge. It cannot tell you the exact time of shutdown.
 
-Keep the card open and connected during discharge. Grid restoration, charging, nonpositive discharge power, invalid readings, rising charge, a reserve change or an observation gap over 90 seconds interrupt a check. Reloading the card discards unfinished checks. The checks require no extra Recorder queries.
+Keep the card open and connected during discharge, or use the [optional recorder](#record-forecast-accuracy-with-the-dashboard-closed). Grid restoration, charging, nonpositive discharge power, invalid readings, rising charge, a reserve change or an observation gap over 90 seconds interrupt a check. Reloading the card discards unfinished checks. The checks require no extra Recorder queries.
 
 **Clear history** removes the results for the current configuration. By default the browser stores only the completed absolute errors in local storage, keyed by Home Assistant user, entity IDs, averaging window, capacity, loss multiplier and calibration mode. Other browsers have separate histories. To keep results in memory only, clear existing results first and turn off **Keep completed forecast errors in this browser** in the editor (or set `remember_errors: false`). If browser storage is blocked or full, scoring continues for the session.
+
+## Record forecast accuracy with the dashboard closed
+
+The optional package [battery_forecast_recorder.yaml](battery_forecast_recorder.yaml) runs the same 15 minute, 1 hour, 3 hour and 6 hour checks inside Home Assistant. It samples once a minute and whenever the battery percentage changes, day and night, with no browser open. It needs [battery_forecast.yaml](battery_forecast.yaml) for the load averages and window selector. It only reads entities. It calls no actions and works independently of the dashboard card, whose browser results stay separate.
+
+### Install the recorder
+
+1. Install the [YAML examples](#install-the-yaml-examples) first. Your existing package, helpers, card and calibration need no changes.
+2. Get `battery_forecast_recorder.yaml` for your installed version. On GitHub, switch the branch selector to the release tag, or open the **Source code** archive of that release. Copy the file into `config/packages/` next to `battery_forecast.yaml`. HACS and the offline setup page do not install or customize this file.
+3. Replace the five source IDs throughout the file with the ones in your package. Match whole IDs, because `sensor.inverter_battery` is also the start of `sensor.inverter_battery_power`. Leave `sensor.inverter_load_power_` in the line marked **Do not rename this prefix** unchanged. It refers to the averages created by your main package. Copy `capacity_wh` and `loss` from your **Inverter Battery Runtime** sensor. The defaults are **14400** and **1.07**. The recorder follows the averaging window you select in **Average load window**.
+4. Check the configuration and restart Home Assistant. **Battery Forecast Recorder** should show `idle` while the grid is on. During an outage it should change to `checking` within a minute or two of battery discharge. If it stays `idle`, check the IDs from step 3 and that the selected load average has a value.
+
+### See the results
+
+| Entity | Meaning |
+|---|---|
+| sensor.battery_forecast_error_15_min, _1_h, _3_h, _6_h | Mean absolute error in percentage points for the current settings. `checks` is the number of results behind it. A positive `bias` means the battery drained faster than predicted. |
+| sensor.battery_forecast_checks_15_min, _1_h, _3_h, _6_h | Total completed checks. `results` lists the latest 96 with time, prediction, actual charge, error and settings. `interrupted` counts discarded checks. |
+| sensor.battery_forecast_recorder | `checking` or `idle`, with unfinished checks and the last interruption with its reason. |
+
+Open an entity to see its attributes, or add a card:
+
+```yaml
+type: entities
+title: Forecast error
+entities:
+  - sensor.battery_forecast_error_15_min
+  - sensor.battery_forecast_error_1_h
+  - sensor.battery_forecast_error_3_h
+  - sensor.battery_forecast_error_6_h
+  - sensor.battery_forecast_recorder
+```
+
+An error sensor stays `unknown` until a check completes with the current window, capacity and loss multiplier. Results from other settings are kept and count again if you switch back. All settings share the 96 result limit for each horizon.
+
+### Restarts, gaps and limitations
+
+- Checks run only while the grid is off and the battery is discharging. Without outages there are no results. A 6 hour result needs six uninterrupted hours.
+- Each prediction uses only readings available when it starts and stays fixed. The first sample within 60 seconds after the deadline is the result. Checks for one horizon never overlap.
+- A restart, a template reload, a grid change, charging, an invalid reading, rising charge, a changed reserve or more than 90 seconds between samples discards unfinished checks. Nothing is filled in afterwards. Time when Home Assistant was off or readings were unavailable was not observed.
+- Completed checks tend to come from steady discharge, so the error can look better than it would across all outages. Compare `interrupted` with the number of completed checks.
+- Home Assistant and the inverter connection need backup power. If a sensor silently repeats an old value, the recorder cannot tell. Sensors that report whole percentages limit the precision of each result.
+- Home Assistant saves restored sensors every 15 minutes and on a normal shutdown. A crash or power loss can lose results completed since the last save.
+
+### Remove the recorder
+
+Delete `battery_forecast_recorder.yaml`, check the configuration and restart. Nothing else depends on it. Home Assistant forgets the saved results after about seven days without the package, so copy `results` first if you need them.
 
 ## Grid outages over the last seven days
 
@@ -43,6 +90,8 @@ Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The 
 The card treats each recorded state as active until the next change. It counts only observed portions of grid-off periods within the seven-day window. An outage already in progress at the start has an unknown start time. Unknown and unavailable grid states split periods and leave gaps in the total. If the last recorded grid state disagrees with the live reading at query time, the card excludes that final interval. Silent sensor or Recorder failures can still go undetected.
 
 Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time shown above the totals. The card reads grid and charge history from Recorder on expansion and refreshes every 15 minutes while expanded. Cards with the same sensors, user and connection share the snapshot across averaging windows. It stays in memory only. No extra configuration is required. Missing Recorder history leaves live estimates available.
+
+During an outage the card can also show how much longer similar past outages lasted. This [experimental restoration estimate](docs/restoration.md) is off by default and is not a schedule.
 
 ## Sensor compatibility
 
@@ -132,7 +181,7 @@ Back up your package and dashboard YAML. Compare the new package with your insta
 
 ## Verification
 
-CI tests offline downloads, invalid inputs, outage history and mobile layout in Chromium. It also checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+CI tests offline downloads, invalid inputs, outage history and mobile layout in Chromium. It also checks all five averaging windows, cutoff, missing inputs, charging thresholds, grid transitions, dashboard and widget templates. The optional recorder runs inside Home Assistant Core on simulated outages with interruptions, gaps and a restart. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
 
 ## Home Assistant Power
 

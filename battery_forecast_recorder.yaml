@@ -1,0 +1,168 @@
+# Optional. Scores battery forecasts during grid outages with no dashboard open.
+# Requires battery_forecast.yaml, whose load averages and window selector it reads.
+# Change the five source IDs throughout this file to match battery_forecast.yaml.
+# Replace whole IDs only: sensor.inverter_battery is also the start of
+# sensor.inverter_battery_power. Keep the sensor.inverter_load_power_ prefix of the
+# load averages, which battery_forecast.yaml creates under that name.
+# Copy capacity_wh and loss from its Inverter Battery Runtime sensor.
+# This file only reads other entities. It calls no actions and changes no settings.
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: state
+        entity_id: sensor.inverter_battery
+        to: ~
+      # Catch interruptions that begin and end between two samples.
+      - trigger: state
+        id: grid
+        entity_id: binary_sensor.inverter_grid
+        to: ~
+      - trigger: template
+        id: stopped
+        value_template: >-
+          {{ not (states('sensor.inverter_battery_power') | float(0) > 0
+             and is_number(states('sensor.inverter_battery'))
+             and is_number(states('sensor.inverter_load_power'))
+             and is_number(states('number.inverter_battery_shutdown_soc'))) }}
+      # Never resume a check after a restart, however short.
+      - trigger: homeassistant
+        id: restart
+        event: start
+      - trigger: event
+        id: restart
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          capacity_wh: 14400
+          loss: 1.07
+      # Evaluated once per trigger, before any sensor below is updated.
+      - variables:
+          step: >-
+            {% set t = utcnow().timestamp() | int %}
+            {% set old = state_attr('sensor.battery_forecast_recorder', 'pending') or {} %}
+            {% set seen = state_attr('sensor.battery_forecast_recorder', 'last_sample') or {} %}
+            {% set soc = states('sensor.inverter_battery') | float(none) %}
+            {% set reserve = states('number.inverter_battery_shutdown_soc') | float(none) %}
+            {% set window = states('input_select.inverter_runtime_avg_window').split(' ')[0] %}
+            {# Load averages from battery_forecast.yaml. Do not rename this prefix. #}
+            {% set watts = states('sensor.inverter_load_power_' ~ window ~ 'm_avg') | float(none) %}
+            {% set settings = window ~ ' min, ' ~ capacity_wh ~ ' Wh, x' ~ loss %}
+            {% set valid = is_state('binary_sensor.inverter_grid', 'off')
+                  and soc is number and 0 <= soc <= 100
+                  and reserve is number and 0 <= reserve < 100
+                  and states('sensor.inverter_battery_power') | float(0) > 0
+                  and is_number(states('sensor.inverter_load_power')) %}
+            {% set reason = 'restart' if trigger.id == 'restart'
+                  else 'observation gap' if seen and not 0 <= t - seen.time <= 90
+                  else 'grid changed' if trigger.id == 'grid'
+                  else 'invalid reading or no discharge' if trigger.id == 'stopped' or not valid
+                  else 'reserve changed' if seen and reserve != seen.reserve
+                  else 'charge rose' if seen and soc > seen.soc
+                  else none %}
+            {% set ns = namespace(pending={}, done={}, dropped=[]) %}
+            {% for minutes in [15, 60, 180, 360] %}
+              {% set key = minutes | string %}
+              {% set check = old.get(key) %}
+              {% if check and (reason or t - check.due > 60) %}
+                {% set ns.dropped = ns.dropped + [key] %}
+                {% set check = none %}
+              {% elif check and t >= check.due %}
+                {% set ns.done = dict(ns.done, **{key: [{
+                  'time': t | timestamp_custom('%Y-%m-%dT%H:%M:%SZ', false),
+                  'predicted': check.predicted, 'actual': soc,
+                  'error': (check.predicted - soc) | round(2), 'settings': check.settings}]}) %}
+                {% set check = none %}
+              {% endif %}
+              {% if not check and valid and watts is number and watts > 0 %}
+                {% set predicted = soc - 100 * ([watts * loss, 50] | max) / capacity_wh * minutes / 60 %}
+                {% if predicted >= reserve %}
+                  {% set check = {'due': t + minutes * 60, 'predicted': predicted | round(2), 'settings': settings} %}
+                {% endif %}
+              {% endif %}
+              {% if check %}{% set ns.pending = dict(ns.pending, **{key: check}) %}{% endif %}
+            {% endfor %}
+            {{ {'pending': ns.pending, 'done': ns.done, 'dropped': ns.dropped, 'settings': settings,
+                'last_sample': {'time': t, 'soc': soc, 'reserve': reserve} if ns.pending else {},
+                'interruption': {'time': t | timestamp_custom('%Y-%m-%dT%H:%M:%SZ', false),
+                  'reason': reason or 'observation gap', 'horizons': ns.dropped} if ns.dropped else none} }}
+    sensor:
+      # These states are always known because Home Assistant restores attributes only then.
+      - name: Battery Forecast Recorder
+        icon: mdi:clipboard-pulse-outline
+        state: "{{ 'checking' if step.pending else 'idle' }}"
+        attributes:
+          settings: "{{ step.settings }}"
+          pending: "{{ step.pending }}"
+          last_sample: "{{ step.last_sample }}"
+          last_interruption: "{{ step.interruption or state_attr('sensor.battery_forecast_recorder', 'last_interruption') }}"
+      - name: Battery Forecast Checks 15 min
+        icon: mdi:counter
+        state: "{{ states('sensor.battery_forecast_checks_15_min') | int(0) + step.done.get('15', []) | count }}"
+        attributes:
+          interrupted: "{{ (state_attr('sensor.battery_forecast_checks_15_min', 'interrupted') or 0) + ('15' in step.dropped) | int }}"
+          results: "{{ ((state_attr('sensor.battery_forecast_checks_15_min', 'results') or []) + step.done.get('15', []))[-96:] }}"
+      - name: Battery Forecast Checks 1 h
+        icon: mdi:counter
+        state: "{{ states('sensor.battery_forecast_checks_1_h') | int(0) + step.done.get('60', []) | count }}"
+        attributes:
+          interrupted: "{{ (state_attr('sensor.battery_forecast_checks_1_h', 'interrupted') or 0) + ('60' in step.dropped) | int }}"
+          results: "{{ ((state_attr('sensor.battery_forecast_checks_1_h', 'results') or []) + step.done.get('60', []))[-96:] }}"
+      - name: Battery Forecast Checks 3 h
+        icon: mdi:counter
+        state: "{{ states('sensor.battery_forecast_checks_3_h') | int(0) + step.done.get('180', []) | count }}"
+        attributes:
+          interrupted: "{{ (state_attr('sensor.battery_forecast_checks_3_h', 'interrupted') or 0) + ('180' in step.dropped) | int }}"
+          results: "{{ ((state_attr('sensor.battery_forecast_checks_3_h', 'results') or []) + step.done.get('180', []))[-96:] }}"
+      - name: Battery Forecast Checks 6 h
+        icon: mdi:counter
+        state: "{{ states('sensor.battery_forecast_checks_6_h') | int(0) + step.done.get('360', []) | count }}"
+        attributes:
+          interrupted: "{{ (state_attr('sensor.battery_forecast_checks_6_h', 'interrupted') or 0) + ('360' in step.dropped) | int }}"
+          results: "{{ ((state_attr('sensor.battery_forecast_checks_6_h', 'results') or []) + step.done.get('360', []))[-96:] }}"
+
+  # Mean absolute error in percentage points, only for results made with the current settings.
+  - sensor:
+      - name: Battery Forecast Error 15 min
+        icon: mdi:target
+        unit_of_measurement: pp
+        state_class: measurement
+        state: >-
+          {% set rows = (state_attr('sensor.battery_forecast_checks_15_min', 'results') or [])
+            | selectattr('settings', 'eq', state_attr('sensor.battery_forecast_recorder', 'settings')) | list %}
+          {{ rows | map(attribute='error') | map('abs') | average | round(2) if rows else none }}
+        attributes: &summary
+          checks: >-
+            {{ (state_attr(this.entity_id | replace('_error_', '_checks_'), 'results') or [])
+              | selectattr('settings', 'eq', state_attr('sensor.battery_forecast_recorder', 'settings')) | list | count }}
+          bias: >-
+            {% set rows = (state_attr(this.entity_id | replace('_error_', '_checks_'), 'results') or [])
+              | selectattr('settings', 'eq', state_attr('sensor.battery_forecast_recorder', 'settings')) | list %}
+            {{ rows | map(attribute='error') | average | round(2) if rows else none }}
+      - name: Battery Forecast Error 1 h
+        icon: mdi:target
+        unit_of_measurement: pp
+        state_class: measurement
+        state: >-
+          {% set rows = (state_attr('sensor.battery_forecast_checks_1_h', 'results') or [])
+            | selectattr('settings', 'eq', state_attr('sensor.battery_forecast_recorder', 'settings')) | list %}
+          {{ rows | map(attribute='error') | map('abs') | average | round(2) if rows else none }}
+        attributes: *summary
+      - name: Battery Forecast Error 3 h
+        icon: mdi:target
+        unit_of_measurement: pp
+        state_class: measurement
+        state: >-
+          {% set rows = (state_attr('sensor.battery_forecast_checks_3_h', 'results') or [])
+            | selectattr('settings', 'eq', state_attr('sensor.battery_forecast_recorder', 'settings')) | list %}
+          {{ rows | map(attribute='error') | map('abs') | average | round(2) if rows else none }}
+        attributes: *summary
+      - name: Battery Forecast Error 6 h
+        icon: mdi:target
+        unit_of_measurement: pp
+        state_class: measurement
+        state: >-
+          {% set rows = (state_attr('sensor.battery_forecast_checks_6_h', 'results') or [])
+            | selectattr('settings', 'eq', state_attr('sensor.battery_forecast_recorder', 'settings')) | list %}
+          {{ rows | map(attribute='error') | map('abs') | average | round(2) if rows else none }}
+        attributes: *summary

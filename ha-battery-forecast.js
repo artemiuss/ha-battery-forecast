@@ -41,6 +41,9 @@
     .outages .line{margin:4px 0;font-size:14px}
     .outages .records,.period{margin-top:10px}
     .period{border-top:1px solid var(--divider-color,#e4edf1);padding-top:5px}
+    .restoration{margin-top:10px;padding:10px;border-radius:9px;background:var(--secondary-background-color,#eff6f8)}
+    .restoration:empty{display:none}
+    .restoration b{font-size:14px;text-align:right;white-space:normal}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
   function node(tag, text, cls) {
@@ -155,6 +158,7 @@
     connectedCallback() { this.render(); }
     resetHistory() {
       clearTimeout(this.outageTimer);
+      clearTimeout(this.restorationTimer);
       this.outages = null;
       this.score = null;
       clearTimeout(this.timer);
@@ -245,7 +249,8 @@
     root.append(bind(c,"minutes","Average load in minutes (0 uses live power)",windows));
     for (const [key,text,checked] of [
       ["auto_calibrate","Learn capacity and charge rate from 7 days of history",c.auto_calibrate === true],
-      ["remember_errors","Keep completed forecast errors in this browser",c.remember_errors !== false]
+      ["remember_errors","Keep completed forecast errors in this browser",c.remember_errors !== false],
+      ["estimate_restoration","Show experimental grid restoration estimate in outage details",c.estimate_restoration === true]
     ]) {
       const box = node("input");
       box.type = "checkbox";
@@ -362,14 +367,17 @@
     const zone = h.config?.time_zone;
     const key = JSON.stringify([h.user?.id,c.grid,c.soc]);
     const current = card.outages;
-    if (current && current.connection === connection && current.key === key && current.zone === zone)
+    if (current && current.connection === connection && current.key === key && current.zone === zone) {
+      updateRestoration(card);
       return current.panel;
+    }
 
     clearTimeout(card.outageTimer);
     const panel = node("details",null,"outages");
     const content = group("records");
-    panel.append(node("summary","Grid outages · last 7 days"),content);
-    card.outages = {connection,key,panel,zone};
+    const box = group("restoration");
+    panel.append(node("summary","Grid outages · last 7 days"),box,content);
+    card.outages = {connection,key,panel,zone,box};
     async function refresh() {
       if (card.outages?.panel !== panel) return;
       clearTimeout(card.outageTimer);
@@ -393,6 +401,8 @@
       const stats = await entry.result;
       if (card.outages?.panel !== panel || !panel.open || entry !== cache.get(key)) return;
       content.replaceChildren(outageView(stats,entry.end,zone));
+      card.outages.snapshot = {stats,end:entry.end};
+      updateRestoration(card);
       clearTimeout(card.outageTimer);
       card.outageTimer = setTimeout(refresh,Math.max(1000,entry.end + refreshMs - Date.now()));
     }
@@ -442,6 +452,67 @@
       list.append(row);
     }
     return result;
+  }
+
+  // Experimental. Compare the ongoing outage only with past ones observed from
+  // start to end that lasted longer than this one has so far. Seven is the
+  // smallest sample whose quartiles do not depend on its shortest or longest value.
+  const minSimilar = 7;
+  function restoration(spans, now) {
+    const current = spans[spans.length-1];
+    if (!current?.ongoing) return {reason:"This outage is not in the loaded history yet."};
+    if (current.partial) return {reason:"The start of this outage is unknown."};
+    const elapsed = now - current.from;
+    const observed = spans.filter(s => !s.ongoing && !s.partial && !s.interrupted);
+    const left = observed.map(s => s.elapsed - elapsed).filter(ms => ms > 0).sort((a,b) => a-b);
+    const count = left.length, total = observed.length;
+    if (!total) return {reason:"No past outage was observed from start to end."};
+    if (!count) return {reason:"This outage has outlasted every fully observed past outage (" + total + ")."};
+    if (count < minSimilar) return {reason:"Fully observed past outages that lasted longer than this one so far: " +
+      count + " of " + total + ". At least " + minSimilar + " are needed."};
+    const quantile = p => {
+      const at = (count + 1) * p - 1, i = Math.floor(at);
+      return left[i] + (at - i) * (left[i+1] - left[i]);
+    };
+    return {count,total,low:quantile(0.25),middle:quantile(0.5),high:quantile(0.75)};
+  }
+
+  // Runs on every live update and every 30 seconds while visible. It reuses the
+  // loaded snapshot and never requests history itself.
+  function updateRestoration(card) {
+    clearTimeout(card.restorationTimer);
+    const {panel,box,snapshot} = card.outages;
+    const live = card.ha.states[card.config.grid];
+    if (card.config.estimate_restoration !== true || !panel.open || !snapshot?.stats || live?.state !== "off") {
+      box.replaceChildren();
+      return;
+    }
+    const now = Date.now();
+    let result;
+    if (card.ha.connected === false || now - card.received > 90000 || now < card.received || now < snapshot.end)
+      result = {reason:"The live grid reading or browser clock is out of date."};
+    // The grid may have returned and failed again since the snapshot.
+    else if (!(Date.parse(live.last_changed) <= snapshot.end))
+      result = {reason:"This outage is not in the loaded history yet."};
+    else result = restoration(snapshot.stats.spans,now);
+    box.replaceChildren(...restorationView(result));
+    card.restorationTimer = setTimeout(() => updateRestoration(card),30000);
+  }
+
+  function restorationView({reason,count,total,low,middle,high}) {
+    const heading = node("small","Experimental restoration estimate");
+    if (reason) return [heading,node("div","No estimate"),node("small",reason)];
+    // Round the range outwards to ten minutes so it never looks exact.
+    const tens = (ms,round) => 10 * round(ms / 600000);
+    const from = tens(low,Math.floor), to = Math.max(from + 10,tens(high,Math.ceil));
+    return [heading,
+      group("line",node("small","Similar outages lasted a further"),
+        node("b",from ? "about " + duration(from) + " – " + duration(to) : "up to about " + duration(to))),
+      group("line",node("small","Half within another"),
+        node("b","about " + duration(Math.max(10,tens(middle,Math.round))))),
+      node("small","Middle half of the " + count + " past outages that lasted longer than this one so far, out of " +
+        total + " fully observed in 7 days."),
+      node("small","Based on past durations, not a schedule. Power may return sooner or much later.")];
   }
 
   // Five-minute means represent the middle of each bucket. Integrate between

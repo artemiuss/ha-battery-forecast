@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.0
+
+- Record forecast accuracy over 15 minutes, 1 hour, 3 hours and 6 hours in Home Assistant with the dashboard closed. The new `battery_forecast_recorder.yaml` package is optional and only reads entities. Existing files need no changes.
+- Keep the latest 96 results per horizon across restarts, with separate averages for each window and calibration. Count discarded checks and show the reason for the last interruption.
+- Optionally compare an ongoing outage with similar past ones and show how much longer they lasted. This [experimental estimate](docs/restoration.md) is off by default, needs at least seven comparable outages and is not a schedule.
+- Test the recorder in Home Assistant Core on simulated outages, brief interruptions, gaps, late samples, changed settings and a restart.
+
+[Compare with v0.9.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.9.0...v0.10.0)
+
 ## v0.9.0
 
 - Review seven days of grid outages, total grid-off time, the longest observed period and net changes in battery charge.
