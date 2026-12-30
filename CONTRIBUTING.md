@@ -11,6 +11,7 @@ python3.14 -m venv /tmp/ha-battery-forecast-tests
 /tmp/ha-battery-forecast-tests/bin/python -m pip install homeassistant==2026.12.3
 TZ=UTC /tmp/ha-battery-forecast-tests/bin/python -B tests/test_forecast.py
 TZ=UTC /tmp/ha-battery-forecast-tests/bin/python -B tests/test_recorder.py
+TZ=UTC /tmp/ha-battery-forecast-tests/bin/python -B tests/test_notification.py
 ```
 
 For the other version, use a fresh environment with `homeassistant==2026.11.3`. Tests run on synthetic inputs and do not connect to a household instance.

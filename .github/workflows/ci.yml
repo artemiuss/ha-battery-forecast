@@ -33,6 +33,7 @@ jobs:
         run: |
           python -B tests/test_forecast.py
           python -B tests/test_recorder.py
+          python -B tests/test_notification.py
       - name: Build and test the offline setup page in Chromium
         run: |
           python -B tools/build_setup.py

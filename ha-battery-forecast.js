@@ -657,7 +657,14 @@
   }
   // Older browsers know this zone only as Europe/Kiev. Newer ones accept both names.
   const kyivDay = new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kiev",year:"numeric",month:"2-digit",day:"2-digit"});
-  function scheduledReturn(hass, id, now) {
+  // After midnight the statuses can describe yesterday and today until Yasno
+  // and the sensors move on. No sensor gives their date, so wait half an hour.
+  function dayTurning({attributes}, now) {
+    const slotEnd = Date.parse(attributes?.event_end), day = kyivDay.format(now);
+    return kyivDay.format(now - 1800000) !== day || (slotEnd <= now && kyivDay.format(slotEnd - 1) !== day);
+  }
+  const turning = {reason:"Waiting for the schedule to move to the new day."};
+  function scheduledReturn(hass, id, now, gridOn = false) {
     const device = hass.entities?.[id]?.device_id;
     const read = key => {
       // A changed outage group can leave unavailable entities on the same device.
@@ -672,6 +679,7 @@
     if (today === "emergency_shutdowns") return {reason:"Emergency shutdowns. The schedule does not apply."};
     if (today === "waiting_for_schedule") return {reason:"Today's schedule is not published yet."};
     if (today !== "schedule_applies" && today !== "no_outages") return {reason:"Today's schedule status is unknown."};
+    if (gridOn) return nextOutage(read,hass.states[id],now);
     // Outside a planned outage both times describe the next one. The sensors
     // refresh every 15 minutes by default, so also accept an outage that has just begun.
     const start = Date.parse(read("next_planned_outage")), end = Date.parse(read("next_connectivity"));
@@ -681,19 +689,44 @@
     if (end <= now) return {reason:"The scheduled return time has passed.",late:true};
     // Yasno publishes each Kyiv day separately.
     const last = kyivDay.format(end - 1), applies = tomorrow === "schedule_applies";
-    // After midnight the statuses can describe yesterday and today until Yasno
-    // and the sensors move on. No sensor gives their date, so wait half an hour.
-    const slotEnd = Date.parse(hass.states[id].attributes?.event_end), day = kyivDay.format(now);
-    if (!applies && (kyivDay.format(now - 1800000) !== day || (slotEnd <= now && kyivDay.format(slotEnd - 1) !== day)))
-      return {reason:"Waiting for the schedule to move to the new day."};
+    if (!applies && dayTurning(hass.states[id],now)) return turning;
     if (last !== kyivDay.format(now) && !applies)
       return {reason:"The outage continues into a day whose schedule does not apply."};
-    return {end,open:last !== kyivDay.format(end) && last === kyivDay.format(now) &&
-      !applies && tomorrow !== "no_outages"};
+    // Until the days move on, "tomorrow" may be the day that has just begun.
+    const known = (applies || tomorrow === "no_outages") && !dayTurning(hass.states[id],now);
+    // The day after tomorrow is never published.
+    return {end,open:last !== kyivDay.format(end) && (last !== kyivDay.format(now) || !known)};
   }
-  function schedulePanel(hass, c, {soc,reserve,watts,runtime}) {
+  // With the grid on, find the next planned outage or one that should have begun.
+  function nextOutage(read, sensor, now) {
+    const next = read("next_planned_outage"), back = read("next_connectivity");
+    if (!next || !back) return {reason:"Schedule unavailable. Check the Yasno Outages sensors."};
+    const electricity = sensor.state, tomorrow = read("status_tomorrow"), turns = dayTurning(sensor,now);
+    if (turns && tomorrow !== "schedule_applies") return turning;
+    if (electricity !== "normal" && electricity !== "outage")
+      return {reason:"The schedule does not cover the current time."};
+    const start = Date.parse(next), end = Date.parse(back);
+    const day = time => kyivDay.format(time), today = day(now);
+    const lag = {reason:"Waiting for the schedule sensors to refresh."};
+    const known = ["schedule_applies","no_outages"].includes(tomorrow);
+    if (electricity === "normal" && (Number.isNaN(start) || (!known && start > now && day(start) !== today)))
+      // The integration looks 24 hours ahead.
+      return {reason:known ? "No outage is planned in the next 24 hours." : "No more outages are planned today. " + ({
+        waiting_for_schedule:"Tomorrow's schedule is not published yet.",
+        emergency_shutdowns:"Tomorrow's schedule does not apply because of emergency shutdowns."
+      }[tomorrow] ?? "Tomorrow's schedule status is unknown.")};
+    // During a planned outage the start already belongs to a later one.
+    if (!(end > now) || (electricity === "normal" && !(start < end))) return lag;
+    const begin = electricity === "outage" ? now : Math.max(start,now);
+    const applies = time => read(day(time) === today ? "status_today" : "status_tomorrow") === "schedule_applies";
+    if (!applies(begin)) return turns ? turning : lag;
+    if (!applies(end - 1)) return {reason:"The outage continues into a day whose schedule does not apply."};
+    // Only today and tomorrow are ever published, and "tomorrow" may still be today.
+    return {start:begin,end,open:day(end - 1) !== day(end) && (day(end - 1) !== today || !known || turns)};
+  }
+  function schedulePanel(hass, c, {soc,reserve,watts,runtime}, gridOn) {
     const now = Date.now(), zone = hass.config?.time_zone;
-    const {reason,late,end,open} = scheduledReturn(hass,c.outage_schedule,now);
+    const {reason,late,start = now,end,open} = scheduledReturn(hass,c.outage_schedule,now,gridOn);
     const panel = group("panel schedule",node("small","Outage schedule"));
     if (reason) {
       panel.append(node("div",reason,late ? "warn" : null));
@@ -701,25 +734,32 @@
     }
     const day = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric"});
     const clock = new Intl.DateTimeFormat("en-US",{timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
-    const time = (day.format(end) === day.format(now) ? "" : day.format(end) + ", ") + clock.format(end);
-    const hours = (end - now) / 3600000;
-    panel.append(group("line",node("small",open ? "Power off at least until" : "Power due back"),
-      node("b",time + " · " + duration(hours * 60))));
+    const time = at => (day.format(at) === day.format(now) ? "" : day.format(at) + ", ") + clock.format(at);
+    const hours = (end - start) / 3600000;
+    const line = (label,value) => panel.append(group("line",node("small",label),node("b",value)));
+    if (gridOn) {
+      if (start > now) line("Next planned outage",time(start));
+      else panel.append(node("div","An outage is planned now, but the grid is still on."));
+      line(open ? "Planned until at least" : "Planned end",time(end));
+      line(start > now ? "Length" : "Time left",(open ? "At least " : "") + duration(hours * 60));
+    } else line(open ? "Power off at least until" : "Power due back",time(end) + " · " + duration(hours * 60));
     if (watts > 0) {
       const usable = Math.max(soc - reserve,0);
       if (runtime >= hours) {
         const left = soc - rateAt(watts,c) * hours;
-        panel.append(node("div","Battery should last until then, with about " + Math.floor(left) + "% left.","accent"));
+        panel.append(node("div",(gridOn ? "The charge now should last that long" : "Battery should last until then") +
+          ", with about " + Math.floor(left) + "% left.","accent"));
         if (usable / rateAt(watts * 1.2,c) < hours)
           panel.append(node("small","Little margin. It would fall short at +20% load."));
       } else {
-        panel.append(node("div","Battery falls about " + duration(Math.max(1,(hours - runtime) * 60)) + " short.","warn"));
+        panel.append(node("div",(gridOn ? "The charge now falls" : "Battery falls") + " about " + duration(Math.max(1,(hours - runtime) * 60)) + " short.","warn"));
         // Round down so that the suggested load really reaches the return time.
         const limit = Math.floor(usable * c.capacity_wh / 100 / hours / c.loss / 10) * 10;
         panel.append(node("small",usable / rateAt(limit,c) >= hours ?
           "Keep the average load under " + limit + " W, at least " + Math.ceil(watts - limit) + " W less." :
           "Reducing the load alone is not enough."));
       }
+      if (gridOn) panel.append(node("small","Uses the charge now. Later charging or discharging is not counted."));
     }
     panel.append(node("small",open ? "No schedule applies after that yet." : "Planned time, not a guarantee."));
     return panel;
@@ -846,8 +886,8 @@
       node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"),
       node("small",Math.round(watts) + " W · " + (avg != null ? minutes + " min average" :
         minutes ? "live load (no average yet)" : "live load"))));
-    if (c.outage_schedule && grid === "off")
-      body.append(schedulePanel(h,c,{soc,reserve,watts,runtime}));
+    if (c.outage_schedule)
+      body.append(schedulePanel(h,c,{soc,reserve,watts,runtime},grid === "on"));
     if (watts > 0 && runtime * 60 >= 1)
       body.append(scenarios(watts,soc-reserve,c),projection(soc,reserve,runtime));
     const score = assess(card,soc,reserve,rate,grid === "off" && power > 0 && watts > 0 &&

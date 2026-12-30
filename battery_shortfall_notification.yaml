@@ -1,0 +1,165 @@
+# Optional. Warns during a scheduled outage when the battery should not last until
+# the planned return of power. Import it as an automation blueprint, see
+# docs/notification.md. It only reads entities and runs the action you choose.
+blueprint:
+  name: Battery shortfall during a scheduled outage
+  description: >-
+    Runs your notification action when the battery is not expected to last until
+    the return time in the Yasno Outages schedule. Put `{{ message }}` in the
+    message field of the action. A schedule is not a promise: do not rely on it
+    for medical equipment or other critical loads.
+  domain: automation
+  author: artemiuss
+  source_url: https://github.com/artemiuss/ha-battery-forecast/blob/main/battery_shortfall_notification.yaml
+  homeassistant:
+    min_version: 2026.11.3
+  input:
+    grid:
+      name: Grid
+      description: On when grid power is present.
+      selector:
+        entity:
+          filter: {domain: binary_sensor}
+    runtime:
+      name: Battery runtime
+      description: Inverter Battery Runtime from battery_forecast.yaml, in hours.
+      selector:
+        entity:
+          filter: {domain: sensor, unit_of_measurement: h}
+    load:
+      name: Average load
+      description: The average for the window chosen in Average load window, in watts.
+      selector:
+        entity:
+          filter: {domain: sensor, unit_of_measurement: W}
+    electricity:
+      name: Schedule - Electricity
+      selector: &schedule
+        entity:
+          filter: {integration: yasno_outages, domain: sensor}
+    next_outage:
+      name: Schedule - Next planned outage
+      selector: *schedule
+    next_connectivity:
+      name: Schedule - Next connectivity
+      selector: *schedule
+    status_today:
+      name: Schedule - Status today
+      selector: *schedule
+    status_tomorrow:
+      name: Schedule - Status tomorrow
+      selector: *schedule
+    persistence:
+      name: Wait before an alert
+      description: The shortfall must last this long.
+      default: 5
+      selector:
+        number: {min: 1, max: 60, unit_of_measurement: min}
+    growth:
+      name: Repeat when the shortfall grows by
+      description: Otherwise there is one alert per outage.
+      default: 30
+      selector:
+        number: {min: 5, max: 720, unit_of_measurement: min}
+    notify:
+      name: Notification action
+      description: "Use `{{ message }}` as the message."
+      selector:
+        action:
+
+mode: single
+max_exceeded: silent
+# One run lasts for the whole outage and remembers what it has reported. It ends
+# when the grid has been on for 10 minutes, so short returns do not repeat an alert.
+triggers:
+  - trigger: state
+    entity_id: !input grid
+    to: "off"
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+conditions:
+  - condition: state
+    entity_id: !input grid
+    state: "off"
+variables:
+  grid: !input grid
+  runtime: !input runtime
+  load: !input load
+  electricity: !input electricity
+  next_outage: !input next_outage
+  next_connectivity: !input next_connectivity
+  status_today: !input status_today
+  status_tomorrow: !input status_tomorrow
+  persistence: !input persistence
+  growth: !input growth
+  needed: 1 # Shortfall in minutes that is worth an alert.
+  since: 0 # When the shortfall reached it, or 0.
+  back: 0 # When the grid returned, or 0.
+actions:
+  - repeat:
+      sequence:
+        - variables:
+            # The same rules as scheduledReturn in ha-battery-forecast.js.
+            outage: >-
+              {% set t = as_timestamp(now()) %}
+              {% set end = as_timestamp(states(next_connectivity), 0) %}
+              {% set start = as_timestamp(states(next_outage), end) %}
+              {% set tomorrow = states(status_tomorrow) %}
+              {# Yasno publishes each Kyiv day separately. The current slot has the Kyiv offset. #}
+              {% set slot = state_attr(electricity, 'event_end') | as_datetime(now()) %}
+              {% set offset = slot.utcoffset().total_seconds() %}
+              {% set slot_end = as_timestamp(slot) %}
+              {# Clocks change at 01:00 UTC. Until then its start has the offset of now. #}
+              {% set begun = state_attr(electricity, 'event_start') | as_datetime(slot) %}
+              {% set change = ((as_timestamp(begun) - 3600) // 86400 + 1) * 86400 + 3600 %}
+              {% set zone = begun.utcoffset().total_seconds() if t < change else offset %}
+              {# An outage can also end after a later clock change than the slot. #}
+              {% set shift = as_local(as_datetime(end)).utcoffset() - as_local(slot).utcoffset() %}
+              {% set close = end + offset + shift.total_seconds() %}
+              {% set today = (t + zone) // 86400 %}
+              {# After midnight the statuses can still describe yesterday and today. #}
+              {% set stale = (t + zone) % 86400 < 1800 or (slot_end <= t and (slot_end - 1 + offset) // 86400 < today) %}
+              {% set last = (close - 1) // 86400 %}
+              {% set hours = states(runtime) if is_number(states(runtime)) else -1 %}
+              {% set watts = states(load) if is_number(states(load)) else 0 %}
+              {% set hours, watts, left = hours | float, watts | float, (end - t) / 3600 %}
+              {% if is_state(grid, 'off') and hours >= 0 and watts > 0 and left > 0
+                    and is_state(status_today, 'schedule_applies')
+                    and has_value(electricity) and (is_state(electricity, 'outage') or (start <= t and start < end))
+                    and (tomorrow == 'schedule_applies' or (last == today and not stale)) %}
+                {{ {'short': ((left - hours) * 60) | round | int,
+                    'until': end | timestamp_custom('%H:%M' if end < as_timestamp(today_at()) + 86400 else '%H:%M on %d %b'),
+                    'open': close % 86400 == 0 and (stale or last != today or tomorrow not in ['schedule_applies', 'no_outages']),
+                    'load': watts | round | int,
+                    'limit': (watts * hours / left / 10) | int * 10} }}
+              {% else %}{{ {'short': 0} }}{% endif %}
+        - variables:
+            since: "{{ (since or as_timestamp(now()) | int) if outage.short >= needed else 0 }}"
+        - if: "{{ since and as_timestamp(now()) | int - since >= persistence * 60 }}"
+          then:
+            - variables:
+                needed: "{{ outage.short + growth }}"
+                since: 0
+                # Below 50 W the forecast assumes a constant draw.
+                message: >-
+                  The battery may run out about {{ outage.short // 60 }} h {{ '%02d' | format(outage.short % 60) }} min before
+                  {% if outage.open -%}
+                    {{ outage.until }}. Power is off at least until then, possibly longer: no schedule applies after that yet.
+                  {%- else -%}
+                    power is due back at {{ outage.until }}.
+                  {%- endif %}
+                  {% if outage.limit >= 50 -%}
+                    Keep the average load under {{ outage.limit }} W to last until then. It is {{ outage.load }} W now.
+                  {%- else -%}
+                    Reducing the load alone is not enough.
+                  {%- endif %}
+            - sequence: !input notify
+              continue_on_error: true
+        - wait_for_trigger:
+            - trigger: time_pattern
+              minutes: "/1"
+        - variables:
+            back: "{{ (back or as_timestamp(now()) | int) if is_state(grid, 'on') else 0 }}"
+      until: "{{ back and as_timestamp(now()) | int - back >= 600 }}"

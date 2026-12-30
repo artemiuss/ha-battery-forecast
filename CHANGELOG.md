@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.12.0
+
+- While the grid is on, show the next planned outage and whether the charge now would cover its whole length. If not, show the shortfall and the average load that would last. Charging before the outage is not predicted.
+- Optionally [send a notification](docs/notification.md) when the battery should not last until the scheduled return. The new `battery_shortfall_notification.yaml` automation blueprint only runs the action you choose.
+- Fix a definite return time being shown for an outage that lasts until midnight in Kyiv when no schedule can apply to the day after yet: during the first half hour of the day, and when it lasts until the end of tomorrow.
+- Test the notification in Home Assistant Core on simulated outages, an unstable grid, midnight, clock changes, reloads and restarts, and the next planned outage in Chromium.
+
+[Compare with v0.11.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.11.0...v0.12.0)
+
 ## v0.11.0
 
 - During an outage, optionally compare the battery with the [Yasno Outages](docs/schedule.md) schedule. The card shows when power is due back, the expected charge or shortfall, and the average load that would last until then.

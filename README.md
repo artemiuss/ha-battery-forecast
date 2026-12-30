@@ -93,7 +93,7 @@ Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time 
 
 During an outage the card can also show how much longer similar past outages lasted. This [experimental restoration estimate](docs/restoration.md) is off by default and is not a schedule.
 
-If you use the Yasno Outages integration, the card can also [compare the battery with the outage schedule](docs/schedule.md). It shows when power is due back, whether the battery should last and how much load to cut if it falls short.
+If you use the Yasno Outages integration, the card can also [compare the battery with the outage schedule](docs/schedule.md). It shows when power is due back, whether the battery should last and how much load to cut if it falls short. An optional blueprint can [send a notification](docs/notification.md) when the battery should fall short.
 
 ## Sensor compatibility
 
