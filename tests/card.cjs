@@ -280,6 +280,8 @@ assert.equal(manifest.content_in_root,true);
     const toggle = outages.locator("summary").first();
     const records = outages.locator(".records");
     await page.evaluate(() => {
+      // Show every period here. The limit has its own cases below.
+      config.min_outage_minutes = 0;
       card.setConfig({...config,minutes:0});
       window.originalApi = ha.callApi;
       window.originalClock = Date.now;
@@ -386,6 +388,48 @@ assert.equal(manifest.content_in_root,true);
     assert.equal(await records.locator(".period:visible").count(),5);
     await records.getByText("1 older period").click();
     assert.equal(await records.locator(".period:visible").count(),6);
+
+    // Hide short periods from the list and the totals. Exactly 10 minutes stays.
+    const limit = async value => {
+      await page.evaluate(value => {
+        const {min_outage_minutes,...rest} = config;
+        card.setConfig({...rest,minutes:0,...(value === undefined ? {} : {min_outage_minutes:value})});
+      },value);
+    };
+    const mixed = [[-11000,"on"],[-300,"off"],[-240,"on"],[-200,"off"],[-190,"on"],
+      [-100,"off"],[-90.5,"on"],[-50,"off"],[-49,"on"]];
+    const levels = [[-11000,90],[-250,80],[-195,79],[-95,70]];
+    await limit();
+    let shown = await newSession(mixed,levels);
+    assert.match(shown,/Grid off · 2 periods\s+1 h 10 min\s+Longest observed\s+1 h 00 min\s+Net charge change\s+-11 pp/);
+    assert.match(shown,/2 periods shorter than 10 min hidden and not counted/);
+    assert.equal(await records.locator(".period").count(),2);
+    // A shared snapshot must follow the limit of each card, without a new request.
+    const before = await page.evaluate(() => queries.length);
+    await limit(0);
+    await toggle.click();
+    await records.getByText("Longest observed").waitFor();
+    shown = await records.innerText();
+    assert.match(shown,/Grid off · 4 periods[\s\S]*Net charge change\s+-20 pp/);
+    assert.doesNotMatch(shown,/hidden/);
+    assert.equal(await page.evaluate(() => queries.length),before);
+    await limit(120);
+    shown = await newSession(mixed,levels);
+    assert.match(shown,/No outages of 120 min or longer\.\s+4 periods shorter than 120 min hidden/);
+    assert.doesNotMatch(shown,/Infinity|NaN|Longest/);
+    // An outage that has just begun is always listed. The clock is at minute 15.
+    await limit();
+    shown = await newSession([[-11000,"on"],[-50,"off"],[-49,"on"],[12,"off"]],[],"off");
+    assert.match(shown,/Grid off · 1 period\s[\s\S]*1 period shorter than 10 min hidden[\s\S]*ongoing\s+0 h 03 min/);
+    for (const value of [-1,1441,null,"ten"]) {
+      await limit(value);
+      assert.match(await text(),/Shortest outage to show must be between 0 and 1440 minutes/);
+    }
+    await page.evaluate(() => {
+      delete config.min_outage_minutes;
+      card.setConfig({...config,minutes:0});
+    });
+
     assert.match(await newSession([[-11000,"unavailable"]]),/Grid history unavailable/);
     assert.match(await newSession([],[[0,50]]),/Grid history unavailable/);
     await page.evaluate(() => {
@@ -799,6 +843,13 @@ assert.equal(manifest.content_in_root,true);
     await apply.click();
     assert.equal(await page.evaluate(() => result.estimate_restoration),true);
     assert.equal(await page.evaluate(() => result.outage_schedule),undefined);
+    const least = page.getByLabel(/Hide outages shorter than/);
+    assert.equal(await least.inputValue(),"10");
+    await least.fill("");
+    assert(await apply.isDisabled());
+    await least.fill("25");
+    await apply.click();
+    assert.equal(await page.evaluate(() => result.min_outage_minutes),25);
     const picker = page.getByLabel(/Outage schedule/);
     assert.deepEqual(await picker.locator("option").allInnerTexts(),
       ["Choose…","sensor.a_other_electricity","sensor.plan_electricity"]);

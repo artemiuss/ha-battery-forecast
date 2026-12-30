@@ -87,9 +87,11 @@ Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The 
 
 **Grid-off time does not establish battery runtime.** Solar power, a generator or a shutdown can change how long the battery actually supplied the house. Charge changes are in percentage points (pp). A drop from 82% to 74% contributes −8 pp. A rise contributes a positive value. The total includes only periods with valid charge history throughout. A count such as 3/4 means that three of four periods contributed.
 
+Periods shorter than **10 minutes** are hidden and left out of the count and the totals. A note shows how many. Change the limit under **Hide outages shorter than** in the visual editor or with `min_outage_minutes` in YAML. Use `0` to show every period. The ongoing outage is always shown. The limit applies to the observed part of a period, so a longer outage split by gaps in the history can also be hidden.
+
 The card treats each recorded state as active until the next change. It counts only observed portions of grid-off periods within the seven-day window. An outage already in progress at the start has an unknown start time. Unknown and unavailable grid states split periods and leave gaps in the total. If the last recorded grid state disagrees with the live reading at query time, the card excludes that final interval. Silent sensor or Recorder failures can still go undetected.
 
-Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time shown above the totals. The card reads grid and charge history from Recorder on expansion and refreshes every 15 minutes while expanded. Cards with the same sensors, user and connection share the snapshot across averaging windows. It stays in memory only. No extra configuration is required. Missing Recorder history leaves live estimates available.
+Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time shown above the totals. The card reads grid and charge history from Recorder on expansion and refreshes every 15 minutes while expanded. Cards with the same sensors, user and connection share the snapshot across averaging windows. It stays in memory only. Missing Recorder history leaves live estimates available.
 
 During an outage the card can also show how much longer similar past outages lasted. This [experimental restoration estimate](docs/restoration.md) is off by default and is not a schedule.
 

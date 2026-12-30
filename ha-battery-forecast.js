@@ -210,6 +210,7 @@
     ["tail_min", "Taper time (min)", 13, 0, 1440]
   ];
   const windows = ["0","5","10","15","30","60"];
+  const shortest = {key:"min_outage_minutes", label:"Hide outages shorter than (min, 0 shows all)", initial:10, max:1440};
   const defaults = Object.fromEntries(settings.map(([key,,initial]) => [key, initial]));
   function discover(hass) {
     const out = {};
@@ -239,15 +240,19 @@
       check(Number.isFinite(val) && val >= min && val <= max, label + " must be between " + min + " and " + max + ".");
     }
     check(windows.includes(String(c.minutes ?? 15)), "Choose a valid averaging window.");
+    const least = c[shortest.key] === undefined ? shortest.initial : c[shortest.key];
+    check(Number.isFinite(least) && least >= 0 && least <= shortest.max,
+      "Shortest outage to show must be between 0 and " + shortest.max + " minutes.");
   }
   function buildEditor(editor, root, bind) {
     const c = editor.draft;
-    for (const [key, initial] of Object.entries({...defaults, minutes:"15"})) {
+    for (const [key, initial] of Object.entries({...defaults, minutes:"15", [shortest.key]:shortest.initial})) {
       if (c[key] === undefined) c[key] = initial;
     }
     root.append(node("p","Select one inverter. Battery power must be negative while charging."));
     for (const [key,label,unit,domains] of fields) root.append(bind(c,key,label,byUnit(editor.ha,unit,domains)));
     root.append(bind(c,"minutes","Average load in minutes (0 uses live power)",windows));
+    root.append(bind(c,shortest.key,shortest.label,null,true));
     const schedules = scheduleSensors(editor.ha);
     if (schedules.length || c.outage_schedule)
       root.append(bind(c,"outage_schedule","Outage schedule (optional, Yasno Outages)",schedules));
@@ -318,7 +323,7 @@
       return events.sort((a,b) => a.time-b.time);
     }
     const spans = [];
-    let grid, partial, from = start, covered = 0, total = 0, longest = 0;
+    let grid, partial, from = start, covered = 0;
     for (const {time,state,ongoing = false} of [...changes(c.grid), {time:end,ongoing:true}]) {
       // Recorder may lag behind the live sensor. A conflicting last state
       // gives no reliable time for the missing transition.
@@ -329,8 +334,6 @@
       if (grid === "on" || grid === "off") covered += elapsed;
       if (grid === "off" && elapsed > 0) {
         spans.push({from,until,elapsed,partial,ongoing,interrupted:state !== "on" && !ongoing});
-        longest = Math.max(longest,elapsed);
-        total += elapsed;
       }
       partial = grid !== "on" || time <= start;
       grid = state;
@@ -338,7 +341,7 @@
     }
     if (!covered) return null;
     const charge = changes(c.soc);
-    let index = 0, soc = null, net = 0, measured = 0;
+    let index = 0, soc = null;
     function readUntil(time) {
       let gap = false;
       while (index < charge.length && charge[index].time <= time) {
@@ -354,13 +357,9 @@
       readUntil(span.from);
       const before = soc;
       const gap = readUntil(span.until);
-      if (!gap && before !== null && soc !== null) {
-        span.charge = {before,after:soc};
-        net += soc - before;
-        measured++;
-      }
+      if (!gap && before !== null && soc !== null) span.charge = {before,after:soc};
     }
-    return {spans,total,longest,net,measured,incomplete:covered < end - start};
+    return {spans,incomplete:covered < end - start};
   }
 
   const outageCache = new WeakMap();
@@ -404,7 +403,7 @@
       if (!content.childElementCount) content.textContent = "Loading grid history…";
       const stats = await entry.result;
       if (card.outages?.panel !== panel || !panel.open || entry !== cache.get(key)) return;
-      content.replaceChildren(outageView(stats,entry.end,zone));
+      content.replaceChildren(outageView(stats,entry.end,zone,c[shortest.key] ?? shortest.initial));
       card.outages.snapshot = {stats,end:entry.end};
       updateRestoration(card);
       clearTimeout(card.outageTimer);
@@ -414,9 +413,18 @@
     return panel;
   }
 
-  function outageView(stats, end, zone) {
+  // Filter here, not in the shared snapshot. Cards can use different limits and
+  // the restoration estimate needs every recorded outage.
+  function outageView(stats, end, zone, least) {
     if (!stats) return node("small","Grid history unavailable. Check Recorder for the grid sensor.");
-    const {spans,total,longest,net,measured,incomplete} = stats;
+    // An ongoing outage may still grow, so always show it.
+    const spans = stats.spans.filter(s => s.ongoing || s.elapsed >= least * 60000);
+    const hidden = stats.spans.length - spans.length;
+    const sum = list => list.reduce((a,b) => a + b,0);
+    const total = sum(spans.map(s => s.elapsed));
+    const longest = Math.max(...spans.map(s => s.elapsed));
+    const changes = spans.filter(s => s.charge).map(s => s.charge.after - s.charge.before);
+    const net = sum(changes), measured = changes.length;
     const options = {timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"};
     const date = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric"});
     const clock = new Intl.DateTimeFormat("en-US",options);
@@ -425,9 +433,12 @@
     const delta = n => (n > 0 ? "+" : "") + Number(n.toFixed(2)) + " pp";
     const result = group("summary");
     result.append(node("small","As of " + timestamp(end) + (zone ? " · " + zone : "")));
-    if (incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
+    if (stats.incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
+    const note = hidden ? node("small",hidden + (hidden === 1 ? " period" : " periods") +
+      " shorter than " + least + " min hidden and not counted.") : "";
     if (!spans.length) {
-      result.append(node("div","No timed outages in recorded grid history."));
+      result.append(node("div",hidden ? "No outages of " + least + " min or longer." :
+        "No timed outages in recorded grid history."),note);
       return result;
     }
     const metric = (label,value) => group("line",node("small",label),node("b",value));
@@ -435,6 +446,7 @@
       metric("Longest observed",elapsed(longest)),
       metric("Net charge change" + (measured && measured < spans.length ? " (" + measured + "/" + spans.length + ")" : ""),
         measured ? delta(net) : "Unknown"),
+      note,
       node("small","Grid-off time alone cannot confirm how long the battery powered the house."));
     let list = result;
     for (let i = 0; i < spans.length; i++) {

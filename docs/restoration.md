@@ -54,6 +54,7 @@ The number of similar outages falls as the current one continues. An estimate ca
 - Several outages from the same day may share a cause and carry less information than the count suggests.
 - Outages with an unknown start or end are often long ones. Excluding them can make the estimate too short.
 - A brief return of power splits one outage into two.
+- The estimate uses every recorded outage, including those hidden from the list by `min_outage_minutes`.
 - Elapsed time uses the browser clock and the start recorded by Home Assistant. An inaccurate browser clock shifts the estimate. Time zones and daylight saving changes do not affect it.
 - A grid sensor that silently keeps reporting an old state cannot be detected.
 - The method has been tested with synthetic histories only. Its accuracy on real outages has not been measured.

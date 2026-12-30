@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.13.0
+
+- Hide grid outages shorter than 10 minutes from the seven-day list and its totals. A note shows how many are hidden. Change the limit in the visual editor or with `min_outage_minutes`; `0` shows every period, as before.
+- Test the limit, the totals and cards with different limits in Chromium.
+
+[Compare with v0.12.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.12.0...v0.13.0)
+
 ## v0.12.0
 
 - While the grid is on, show the next planned outage and whether the charge now would cover its whole length. If not, show the shortfall and the average load that would last. Charging before the outage is not predicted.
