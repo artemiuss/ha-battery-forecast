@@ -219,6 +219,7 @@
           grid === "on" ? "accent" : "warn"));
         body.append(outagePanel(this,true));
         followGrid(this);
+        updateCurrent(this);
       } catch (err) {
         body.append(node("div",err.message,"warn"));
       }
@@ -388,7 +389,7 @@
       return events.sort((a,b) => a.time-b.time);
     }
     const spans = [];
-    let grid, partial, from = start, covered = 0;
+    let grid, partial, from = start, covered = 0, returned = false;
     for (const {time,state,ongoing = false} of [...changes(c.grid), {time:end,ongoing:true}]) {
       // Recorder may lag behind the live sensor. A conflicting last state
       // gives no reliable time for the missing transition.
@@ -398,8 +399,12 @@
       const elapsed = until - from;
       if (grid === "on" || grid === "off") covered += elapsed;
       if (grid === "off" && elapsed > 0) {
-        spans.push({from,until,elapsed,partial,ongoing,interrupted:state !== "on" && !ongoing});
+        // Time without a reading since the last period, if the grid was not seen on.
+        const gap = spans.length && !returned ? from - spans[spans.length-1].until : null;
+        spans.push({from,until,elapsed,partial,ongoing,gap,interrupted:state !== "on" && !ongoing});
+        returned = false;
       }
+      if (grid === "on") returned = true;
       partial = grid !== "on" || time <= start;
       grid = state;
       from = until;
@@ -508,9 +513,13 @@
     const content = group("records");
     const box = group("restoration");
     panel.append(always ? node("small","Last 7 days") : node("summary","Grid outages · last 7 days"),box,content);
-    if (always) panel.open = true;
+    const live = always ? group("current") : null;
+    if (always) {
+      panel.open = true;
+      panel.prepend(live);
+    }
     const view = {least:c[shortest.key] ?? shortest.initial,charge:Boolean(c.soc),all:false,older:false};
-    card.outages = {connection,key,panel,zone,box,refresh};
+    card.outages = {connection,key,panel,zone,box,refresh,current:live};
     async function refresh() {
       if (card.outages?.panel !== panel) return;
       clearTimeout(card.outageTimer);
@@ -552,6 +561,7 @@
       });
       card.outages.snapshot = {stats,end:entry.end,version:entry.version};
       card.outages.awaited = null;
+      if (always) updateCurrent(card);
       updateRestoration(card);
       clearTimeout(card.outageTimer);
       card.outageTimer = setTimeout(refresh,Math.max(1000,entry.end + refreshMs - Date.now()));
@@ -559,6 +569,30 @@
     if (always) queueMicrotask(refresh); // The panel is attached by then.
     else panel.ontoggle = refresh;
     return panel;
+  }
+
+  // Runs on every live update. The live state gives the start until the history
+  // is loaded. Then join periods split by a short loss of the grid reading.
+  const maxGap = 10 * 60000;
+  function updateCurrent(card) {
+    const {current,snapshot,zone} = card.outages, live = card.ha.states[card.config.grid];
+    let from = live?.state === "off" ? Date.parse(live.last_changed) : NaN;
+    if (!Number.isFinite(from)) return current.replaceChildren();
+    const spans = snapshot?.stats?.spans ?? [];
+    let i = spans.length - 1, lost = 0, unsure = false;
+    if (spans[i]?.ongoing && from <= snapshot.end) {
+      while (spans[i].gap !== null && spans[i].gap <= maxGap) lost += spans[i--].gap;
+      from = Math.min(from,spans[i].from);
+      unsure = spans[i].partial;
+    }
+    const since = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric",
+      hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(from);
+    const minutes = (Date.now() - from) / 60000;
+    const box = group("panel",node("small","Current outage"),
+      node("strong",(unsure ? "At least " : "") + (minutes < 1 ? "<1 min" : duration(minutes))),
+      node("small","Since " + since + (unsure ? " or earlier" : "")));
+    if (lost) box.append(node("small","Includes " + (lost < 60000 ? "<1 min" : duration(lost / 60000)) + " without a grid reading"));
+    current.replaceChildren(box);
   }
 
   // Filter here, not in the shared snapshot. Cards can use different limits and

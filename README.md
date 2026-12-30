@@ -108,6 +108,8 @@ min_outage_minutes: 10
 estimate_restoration: false
 ```
 
+During an outage the top of the card shows how long it has lasted and when it started, updated live. If the grid reading was lost for up to 10 minutes while the grid was off, the time before the loss is included and the card says so. The list below still shows such an outage as separate periods. **At least** means that the start is unknown.
+
 To avoid showing the history twice, turn off **Show grid outages of the last 7 days** in the Battery Forecast card (or set `show_outages: false`). Both cards share the loaded history. When the grid fails or returns, the separate card reloads the list after at least 10 seconds and no more than once a minute.
 
 **Longest outage in 30 days and on record.** Home Assistant deletes state changes after ten days by default but keeps hourly statistics. Select a grid frequency sensor in Hz that drops to zero without grid power and has long-term statistics. The card then finds the longest outage of the last 30 days and since the statistics began. These lengths are marked **about** because they come from hourly averages. They were within a minute of the exact history for most outages on one inverter, and up to half an hour too long where short interruptions came close together. A length without **about** comes from the exact seven-day history. Hours without statistics split an outage. The card loads the hourly statistics at most once in six hours while the page is open, roughly 0.8 MB for each year on record.

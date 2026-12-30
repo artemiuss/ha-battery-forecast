@@ -112,7 +112,8 @@ const type = "ha-grid-outages";
       card.hass = second.hass = ha;
       card.hass = second.hass = ha;
     });
-    assert.match(await face.innerText(),/^Grid Outages\s+Grid off/);
+    // The current outage counts from the live state before the list is reloaded.
+    assert.match(await face.innerText(),/^Grid Outages\s+Grid off\s+Current outage\s+<1 min\s+Since Dec 29, 14:05\s+Last 7 days/);
     assert.equal(await queries(),1);
     await page.evaluate(() => { clock += 10000; });
     assert.equal(await page.evaluate(() => fire(10000)),2);
@@ -140,6 +141,39 @@ const type = "ha-grid-outages";
     assert.match(await face.innerText(),/Grid unknown[\s\S]*Longest observed/);
     assert.equal(await page.evaluate(() => fire(10000) + fire(60000)),0);
     assert.equal(await queries(),3);
+
+    // The current outage follows the clock, not the snapshot. A short signal loss
+    // does not restart it, a longer one or a return of the grid does.
+    const current = host.locator(".current");
+    assert.equal(await current.innerText(),"");
+    const ongoing = async (rows,changed) => {
+      await page.evaluate(([rows,changed]) => {
+        window.now = clock;
+        const base = (clock - Date.parse(iso(0))) / 60000;
+        gridRows = rows.map(([minutes,state]) => [base + minutes,state]);
+        Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"off",last_changed:iso(base + changed)});
+        ha.connection = {};
+        card.hass = ha;
+      },[rows,changed]);
+      await records.locator(".period").first().waitFor();
+      return current.innerText();
+    };
+    const split = [[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-618,"off"]];
+    assert.match(await ongoing(split,-618),/Current outage\s+13 h 20 min\s+Since Dec 29, 00:46\s+Includes 0 h 02 min without a grid reading/);
+    const loaded = await queries();
+    await page.evaluate(() => { clock += 7 * 60000; card.hass = ha; });
+    assert.match(await current.innerText(),/13 h 27 min\s+Since Dec 29, 00:46/);
+    assert.equal(await queries(),loaded);
+    assert.match(await ongoing([[-11000,"on"],[-800,"off"],[-700,"unavailable"],[-618,"off"]],-618),
+      /At least 10 h 18 min\s+Since [^\n]+ or earlier$/);
+    assert.match(await ongoing([[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-619,"on"],[-618,"off"]],-618),
+      /Current outage\s+10 h 18 min\s+Since [^\n]+\d$/);
+    // The same split outage, now over.
+    await page.evaluate(() => {
+      Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:new Date(clock).toISOString()});
+      card.hass = ha;
+    });
+    assert.equal(await current.innerText(),"");
 
     // Older periods stay open when the list reloads.
     await page.evaluate(() => {

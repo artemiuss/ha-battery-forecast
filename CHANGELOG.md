@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.15.0
+
+- Show the length and start of the current outage at the top of the Grid Outages card, updated live. A loss of the grid reading for up to 10 minutes does not restart the count.
+
+[Compare with v0.14.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.14.0...v0.15.0)
+
 ## v0.14.0
 
 - Add a separate [Grid Outages card](README.md#grid-outages-card) with the seven-day history always expanded. It needs only a grid availability sensor. The history in the Battery Forecast card stays and can be turned off.
