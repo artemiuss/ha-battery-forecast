@@ -117,7 +117,7 @@ Each estimate needs at least three consistent spans of ten percentage points or 
 
 ![Battery Forecast live preview with sample readings](docs/card.png)
 
-1. In Home Assistant Marketplace or HACS, add the custom repository **https://github.com/artemiuss/ha-battery-forecast** under dashboard resources (Dashboard in HACS). Install the latest release and reload the browser. For a manual install, download [ha-battery-forecast.js](https://github.com/artemiuss/ha-battery-forecast/releases/latest/download/ha-battery-forecast.js) into config/www and register **/local/ha-battery-forecast.js** as a JavaScript module. Use just one installation method.
+1. In HACS or the Home Assistant Marketplace, search for **Battery Forecast**, download it and reload the browser. If the search finds nothing, add **https://github.com/artemiuss/ha-battery-forecast** as a custom repository of type Dashboard instead. For a manual install, download [ha-battery-forecast.js](https://github.com/artemiuss/ha-battery-forecast/releases/latest/download/ha-battery-forecast.js) into config/www and register **/local/ha-battery-forecast.js** as a JavaScript module. Use just one installation method.
 2. Edit the dashboard, choose **Add card** and find **Battery Forecast**. The card type is **custom:ha-battery-forecast**.
 3. Review the suggested entities. **Detect sensors** replaces the draft selections. Adjust the fields, click **Apply settings**, inspect the preview and save. An invalid draft cannot replace a working configuration through Apply.
 
