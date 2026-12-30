@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.14.0
+
+- Add a separate [Grid Outages card](README.md#grid-outages-card) with the seven-day history always expanded. It needs only a grid availability sensor. The history in the Battery Forecast card stays and can be turned off.
+- In the new card, optionally show the longest outage of the last 30 days and since long-term statistics began, estimated from a grid frequency sensor.
+- Show or hide the short periods with a button in the outage list.
+- Reload the list in the new card soon after the grid fails or returns.
+- Test the new card with shared history, grid changes, missing sensors and statistics in Chromium.
+
+[Compare with v0.13.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.13.0...v0.14.0)
+
 ## v0.13.0
 
 - Hide grid outages shorter than 10 minutes from the seven-day list and its totals. A note shows how many are hidden. Change the limit in the visual editor or with `min_outage_minutes`; `0` shows every period, as before.

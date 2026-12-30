@@ -26,6 +26,7 @@ npm ci --ignore-scripts --no-fund --no-audit
 ./node_modules/.bin/playwright install --only-shell chromium
 python -B tests/test_setup.py
 node tests/card.cjs
+node tests/outages.cjs
 ~~~
 
 ## Pull requests

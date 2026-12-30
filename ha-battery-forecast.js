@@ -2,6 +2,7 @@
 (() => {
   "use strict";
   const type = "ha-battery-forecast", title = "Battery Forecast";
+  const outageType = "ha-grid-outages", outageTitle = "Grid Outages";
   const style = document.createElement("style");
   style.textContent = `
     :host{display:block;color:var(--primary-text-color,#193549);font:15px/1.45 var(--primary-font-family,system-ui)}
@@ -40,6 +41,10 @@
     .outages summary{color:var(--primary-color,#087b79);font-weight:600;margin:0}
     .outages .line{margin:4px 0;font-size:14px}
     .outages .records,.period{margin-top:10px}
+    .outages .line>b,.outages .line>button{flex:none}
+    .restoration .line>b{flex:initial}
+    .outages button{font-size:13px;padding:5px 9px}
+    .outages.always{border-top:0;margin:0;padding-top:0}
     .period{border-top:1px solid var(--divider-color,#e4edf1);padding-top:5px}
     .restoration{margin-top:10px;padding:10px;border-radius:9px;background:var(--secondary-background-color,#eff6f8)}
     .restoration:empty{display:none}
@@ -99,6 +104,7 @@
   }
   class Editor extends HTMLElement {
     constructor() { super(); this.attachShadow({mode:"open"}); }
+    get kind() { return {discover,validate,build:buildEditor}; }
     setConfig(config) {
 
       this.draft = structuredClone(config);
@@ -125,7 +131,7 @@
       apply.className = "primary";
       this.validate = () => {
         try {
-          validate(this.ha, this.draft);
+          this.kind.validate(this.ha, this.draft);
           if (apply.disabled || !message.textContent) message.textContent = "Check the suggested entities before saving.";
           message.className = "";
           apply.disabled = false;
@@ -143,13 +149,16 @@
         this.validate();
       }, numeric);
       const detect = button("Detect sensors", () => {
-        this.draft = {...this.draft, ...discover(this.ha)};
+        this.draft = {...this.draft, ...this.kind.discover(this.ha)};
         this.render();
       });
-      buildEditor(this, contents, bind);
+      this.kind.build(this, contents, bind);
       this.shadowRoot.replaceChildren(style.cloneNode(true), detect, contents, message, apply);
       this.validate();
     }
+  }
+  class OutageEditor extends Editor {
+    get kind() { return {discover:discoverOutages,validate:validateOutages,build:buildOutageEditor}; }
   }
   class Card extends HTMLElement {
     static getConfigElement() { return document.createElement(type + "-editor"); }
@@ -183,7 +192,7 @@
       let panel;
       try {
         validate(this.ha, this.config);
-        panel = outagePanel(this);
+        if (this.config.show_outages !== false) panel = outagePanel(this);
         display(this, body, head);
       } catch (err) {
         for (const item of this.score?.checks || []) item.sample = null;
@@ -191,6 +200,29 @@
       }
       if (panel) body.append(panel);
       this.shadowRoot.replaceChildren(style.cloneNode(true), body);
+    }
+  }
+  // The outage history on its own. It needs no inverter and is always expanded.
+  class OutageCard extends Card {
+    static getConfigElement() { return document.createElement(outageType + "-editor"); }
+    static getStubConfig(hass) { return discoverOutages(hass ?? {states:{}}); }
+    getCardSize() { return 8; }
+    render() {
+      if (!this.config || !this.ha || !this.isConnected) return;
+      const body = node("ha-card"), head = node("header");
+      head.append(node("h2",outageTitle));
+      body.append(head);
+      try {
+        validateOutages(this.ha,this.config);
+        const grid = this.ha.states[this.config.grid].state;
+        head.append(node("b",grid === "on" ? "Grid on" : grid === "off" ? "Grid off" : "Grid unknown",
+          grid === "on" ? "accent" : "warn"));
+        body.append(outagePanel(this,true));
+        followGrid(this);
+      } catch (err) {
+        body.append(node("div",err.message,"warn"));
+      }
+      this.shadowRoot.replaceChildren(style.cloneNode(true),body);
     }
   }
 
@@ -240,9 +272,50 @@
       check(Number.isFinite(val) && val >= min && val <= max, label + " must be between " + min + " and " + max + ".");
     }
     check(windows.includes(String(c.minutes ?? 15)), "Choose a valid averaging window.");
+    checkShortest(c);
+  }
+  function checkShortest(c) {
     const least = c[shortest.key] === undefined ? shortest.initial : c[shortest.key];
     check(Number.isFinite(least) && least >= 0 && least <= shortest.max,
       "Shortest outage to show must be between 0 and " + shortest.max + " minutes.");
+  }
+  function discoverOutages(hass) {
+    const {grid,soc} = discover(hass);
+    const frequency = byUnit(hass,"Hz").filter(id => /(?:^|[._])(?:grid|mains)_frequency$/.test(id));
+    return {grid,...(soc && {soc}),...(frequency.length === 1 && {grid_frequency:frequency[0]})};
+  }
+  function validateOutages(hass, c) {
+    const known = (id,domain) => typeof id === "string" && id.startsWith(domain + ".") && hass.states[id];
+    check(known(c.grid,"binary_sensor"), "Select Grid availability in the card editor.");
+    check(!c.soc || (known(c.soc,"sensor") && units(hass,c.soc) === "%"),
+      "Select a battery charge sensor in % or leave it empty.");
+    check(!c.grid_frequency || (known(c.grid_frequency,"sensor") && units(hass,c.grid_frequency) === "Hz"),
+      "Select a grid frequency sensor in Hz or leave it empty.");
+    checkShortest(c);
+  }
+  function checkboxes(editor, root, items) {
+    const c = editor.draft;
+    for (const [key,text,checked] of items) {
+      const box = node("input");
+      box.type = "checkbox";
+      box.checked = checked;
+      box.style.cssText = "width:auto;margin:0";
+      const label = node("label",text,"line");
+      label.prepend(box);
+      box.onchange = () => { c[key] = box.checked; editor.validate(); };
+      root.append(label);
+    }
+  }
+  function buildOutageEditor(editor, root, bind) {
+    const c = editor.draft;
+    if (c[shortest.key] === undefined) c[shortest.key] = shortest.initial;
+    root.append(bind(c,"grid","Grid availability",byUnit(editor.ha,null,["binary_sensor"])),
+      bind(c,"soc","Battery charge (%, optional)",byUnit(editor.ha,"%")),
+      bind(c,"grid_frequency","Grid frequency (Hz, optional, finds the longest outages on record)",byUnit(editor.ha,"Hz")),
+      bind(c,shortest.key,shortest.label,null,true));
+    checkboxes(editor,root,[
+      ["estimate_restoration","Show experimental grid restoration estimate",c.estimate_restoration === true]
+    ]);
   }
   function buildEditor(editor, root, bind) {
     const c = editor.draft;
@@ -256,20 +329,12 @@
     const schedules = scheduleSensors(editor.ha);
     if (schedules.length || c.outage_schedule)
       root.append(bind(c,"outage_schedule","Outage schedule (optional, Yasno Outages)",schedules));
-    for (const [key,text,checked] of [
+    checkboxes(editor,root,[
       ["auto_calibrate","Learn capacity and charge rate from 7 days of history",c.auto_calibrate === true],
       ["remember_errors","Keep completed forecast errors in this browser",c.remember_errors !== false],
+      ["show_outages","Show grid outages of the last 7 days",c.show_outages !== false],
       ["estimate_restoration","Show experimental grid restoration estimate in outage details",c.estimate_restoration === true]
-    ]) {
-      const box = node("input");
-      box.type = "checkbox";
-      box.checked = checked;
-      box.style.cssText = "width:auto;margin:0";
-      const label = node("label",text,"line");
-      label.prepend(box);
-      box.onchange = () => { c[key] = box.checked; editor.validate(); };
-      root.append(label);
-    }
+    ]);
     const more = node("details");
     more.append(node("summary","Battery capacity and calibration"));
     for (const [key,label] of settings) more.append(bind(c,key,label,null,true));
@@ -364,7 +429,70 @@
 
   const outageCache = new WeakMap();
   const refreshMs = 15 * 60000;
-  function outagePanel(card) {
+  const gridVersion = card => {
+    const live = card.ha.states[card.config.grid];
+    return ["on","off"].includes(live?.state) ? live.state + " " + live.last_changed : null;
+  };
+  // Recorder deletes state changes after ten days by default but keeps hourly
+  // statistics. The frequency is zero without grid power, so an hourly mean
+  // shows how much of the hour was lost. At least one whole hour without power
+  // must link two hours, otherwise they may belong to separate outages.
+  function longOutages(rows) {
+    const usual = rows.filter(r => r.min > 0).map(r => r.mean).sort((a,b) => a-b);
+    const nominal = usual[Math.floor(usual.length / 2)];
+    if (!nominal) return null;
+    const runs = [];
+    let run = null, last = null;
+    for (const row of rows) {
+      const lost = row.min < nominal / 2, whole = row.max < nominal / 2;
+      const linked = run && last.end === row.start && (whole || last.whole);
+      if (!lost) run = null;
+      else {
+        if (!linked) runs.push(run = {from:row.start,until:row.end,elapsed:0});
+        run.until = row.end;
+        run.elapsed += Math.max(0,1 - row.mean / nominal) * (row.end - row.start);
+      }
+      last = {end:row.end,whole};
+    }
+    return {since:rows[0].start,runs};
+  }
+  const recordCache = new WeakMap();
+  function loadRecords(card, connection, id) {
+    if (!recordCache.has(connection)) recordCache.set(connection,new Map());
+    const cache = recordCache.get(connection), now = Date.now();
+    let entry = cache.get(id);
+    if (!entry || now - entry.time >= 6 * 3600000 || now < entry.time) {
+      const result = Promise.resolve().then(() => card.ha.callWS({type:"recorder/statistics_during_period",
+        start_time:"2000-01-01T00:00:00Z",statistic_ids:[id],period:"hour",types:["mean","min","max"]}))
+        .then(stats => longOutages((stats[id] || []).filter(r =>
+          [r.start,r.end,r.mean,r.min,r.max].every(Number.isFinite)))).catch(() => null)
+        .then(records => {
+          // Try again on the next refresh instead of keeping a failure for hours.
+          if (!records && cache.get(id) === entry) cache.delete(id);
+          return records;
+        });
+      cache.set(id,entry = {time:now,result});
+    }
+    return entry.result;
+  }
+  // Prefer the exact length where the recent history has the whole outage.
+  function longestSince(time, records, spans) {
+    const exact = spans.filter(s => !s.partial && !s.interrupted);
+    const rough = records.runs.filter(r => !exact.some(s => r.from < s.until && r.until > s.from));
+    return [...spans,...rough.map(r => ({...r,rough:true}))].filter(s => s.until > time)
+      .reduce((a,b) => a && a.elapsed >= b.elapsed ? a : b,null);
+  }
+
+  // An expanded card must not show an old list for 15 minutes after the grid
+  // changes. Give Recorder time to save the change and ask once a minute at most.
+  function followGrid(card) {
+    const {snapshot,refresh} = card.outages, version = gridVersion(card);
+    if (!snapshot || !version || version === (card.outages.awaited ?? snapshot.version)) return;
+    card.outages.awaited = version;
+    clearTimeout(card.outageTimer);
+    card.outageTimer = setTimeout(refresh,Math.max(10000,snapshot.end + 60000 - Date.now()));
+  }
+  function outagePanel(card, always = false) {
     const h = card.ha, c = card.config;
     const connection = h.connection ?? card;
     const zone = h.config?.time_zone;
@@ -376,11 +504,13 @@
     }
 
     clearTimeout(card.outageTimer);
-    const panel = node("details",null,"outages");
+    const panel = node(always ? "div" : "details",null,always ? "outages always" : "outages");
     const content = group("records");
     const box = group("restoration");
-    panel.append(node("summary","Grid outages · last 7 days"),box,content);
-    card.outages = {connection,key,panel,zone,box};
+    panel.append(always ? node("small","Last 7 days") : node("summary","Grid outages · last 7 days"),box,content);
+    if (always) panel.open = true;
+    const view = {least:c[shortest.key] ?? shortest.initial,charge:Boolean(c.soc),all:false,older:false};
+    card.outages = {connection,key,panel,zone,box,refresh};
     async function refresh() {
       if (card.outages?.panel !== panel) return;
       clearTimeout(card.outageTimer);
@@ -390,36 +520,56 @@
       const cache = outageCache.get(connection);
       let entry = cache.get(key);
       const end = Date.now(), start = end - 7 * 86400000;
-      if (!entry || end - entry.end >= refreshMs || end < entry.end) {
+      const version = gridVersion(card);
+      if (!entry || end - entry.end >= refreshMs || end < entry.end ||
+          (always && version && version !== entry.version)) {
         const liveGrid = card.ha.states[c.grid]?.state;
-        const ids = encodeURIComponent(c.grid + "," + c.soc);
+        const ids = encodeURIComponent(c.soc ? c.grid + "," + c.soc : c.grid);
         const url = "history/period/" + new Date(start).toISOString() +
           "?filter_entity_id=" + ids + "&no_attributes&end_time=" + new Date(end).toISOString();
         const result = Promise.resolve().then(() => card.ha.callApi("GET",url))
           .then(rows => outageStats(rows,c,start,end,liveGrid)).catch(() => null);
-        entry = {end,result};
+        entry = {end,result,version};
         cache.set(key,entry);
       }
       if (!content.childElementCount) content.textContent = "Loading grid history…";
       const stats = await entry.result;
-      if (card.outages?.panel !== panel || !panel.open || entry !== cache.get(key)) return;
-      content.replaceChildren(outageView(stats,entry.end,zone,c[shortest.key] ?? shortest.initial));
-      card.outages.snapshot = {stats,end:entry.end};
+      if (card.outages?.panel !== panel || !panel.open) return;
+      if (entry !== cache.get(key)) return refresh(); // Another card loaded a newer snapshot.
+      const draw = () => {
+        view.older = content.querySelector("details")?.open ?? view.older;
+        content.replaceChildren(outageView(stats,entry.end,zone,view,() => {
+          view.all = !view.all;
+          draw();
+          content.querySelector("button").focus();
+        }));
+      };
+      draw();
+      if (always && c.grid_frequency) void loadRecords(card,connection,c.grid_frequency).then(records => {
+        if (view.records === records || card.outages?.panel !== panel || entry !== cache.get(key)) return;
+        view.records = records;
+        draw();
+      });
+      card.outages.snapshot = {stats,end:entry.end,version:entry.version};
+      card.outages.awaited = null;
       updateRestoration(card);
       clearTimeout(card.outageTimer);
       card.outageTimer = setTimeout(refresh,Math.max(1000,entry.end + refreshMs - Date.now()));
     }
-    panel.ontoggle = refresh;
+    if (always) queueMicrotask(refresh); // The panel is attached by then.
+    else panel.ontoggle = refresh;
     return panel;
   }
 
   // Filter here, not in the shared snapshot. Cards can use different limits and
   // the restoration estimate needs every recorded outage.
-  function outageView(stats, end, zone, least) {
+  function outageView(stats, end, zone, view, toggle) {
     if (!stats) return node("small","Grid history unavailable. Check Recorder for the grid sensor.");
     // An ongoing outage may still grow, so always show it.
-    const spans = stats.spans.filter(s => s.ongoing || s.elapsed >= least * 60000);
-    const hidden = stats.spans.length - spans.length;
+    const {least} = view;
+    const long = stats.spans.filter(s => s.ongoing || s.elapsed >= least * 60000);
+    const spans = view.all ? stats.spans : long;
+    const short = stats.spans.length - long.length;
     const sum = list => list.reduce((a,b) => a + b,0);
     const total = sum(spans.map(s => s.elapsed));
     const longest = Math.max(...spans.map(s => s.elapsed));
@@ -434,24 +584,43 @@
     const result = group("summary");
     result.append(node("small","As of " + timestamp(end) + (zone ? " · " + zone : "")));
     if (stats.incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
-    const note = hidden ? node("small",hidden + (hidden === 1 ? " period" : " periods") +
-      " shorter than " + least + " min hidden and not counted.") : "";
+    const metric = (label,value) => group("line",node("small",label),node("b",value));
+    function recordRows() {
+      const {records} = view;
+      if (records === undefined) return [];
+      if (!records) return [node("small","No long-term statistics for the grid frequency sensor.","warn")];
+      const month = end - 30 * 86400000;
+      const year = new Intl.DateTimeFormat("en-US",{timeZone:zone,year:"numeric"});
+      const day = ms => date.format(ms) + (year.format(ms) === year.format(end) ? "" : ", " + year.format(ms));
+      return [[month,"Longest in 30 days"],[records.since,"Longest since " + day(records.since)]]
+        .filter(([time],i) => i || records.since < month).map(([time,label]) => {
+          const top = longestSince(time,records,stats.spans);
+          return metric(label + (top ? " · " + day(top.from) : ""),
+            top ? (top.rough ? "about " : "") + elapsed(top.elapsed) : "None");
+        });
+    }
+    const note = short ? group("line",node("small",(view.all ? "Including " : "") + short +
+      (short === 1 ? " period" : " periods") + " shorter than " + least + " min" +
+      (view.all ? "" : " not counted")),button(view.all ? "Hide" : "Show",toggle)) : "";
     if (!spans.length) {
-      result.append(node("div",hidden ? "No outages of " + least + " min or longer." :
-        "No timed outages in recorded grid history."),note);
+      result.append(node("div",short ? "No outages of " + least + " min or longer." :
+        "No timed outages in recorded grid history."),...recordRows(),note);
       return result;
     }
-    const metric = (label,value) => group("line",node("small",label),node("b",value));
     result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)),
-      metric("Longest observed",elapsed(longest)),
+      metric("Longest observed",elapsed(longest)));
+    result.append(...recordRows());
+    if (view.charge) result.append(
       metric("Net charge change" + (measured && measured < spans.length ? " (" + measured + "/" + spans.length + ")" : ""),
-        measured ? delta(net) : "Unknown"),
-      note,
+        measured ? delta(net) : "Unknown"));
+    result.append(note);
+    if (view.charge) result.append(
       node("small","Grid-off time alone cannot confirm how long the battery powered the house."));
     let list = result;
     for (let i = 0; i < spans.length; i++) {
       if (i === 5) {
         list = node("details");
+        list.open = view.older;
         const older = spans.length - i;
         list.append(node("summary",older + (older === 1 ? " older period" : " older periods")));
         result.append(list);
@@ -463,7 +632,7 @@
       if (partial || interrupted) row.append(node("small",[
         partial && "Start unknown",interrupted && "End unknown"
       ].filter(Boolean).join(" · "),"warn"));
-      row.append(node("small",charge ? "Charge " + charge.before + "% → " + charge.after +
+      if (view.charge) row.append(node("small",charge ? "Charge " + charge.before + "% → " + charge.after +
         "% (" + delta(charge.after-charge.before) + ")" : "Charge change unknown"));
       list.append(row);
     }
@@ -915,7 +1084,11 @@
     customElements.define(type + "-editor", Editor);
     customElements.define(type, Card);
     window.customCards = window.customCards || [];
+    customElements.define(outageType + "-editor", OutageEditor);
+    customElements.define(outageType, OutageCard);
     window.customCards.push({type, name:title, description:"Estimate battery runtime and time to full from your inverter.", preview:true,
-      documentationURL:"https://github.com/artemiuss/" + type});
+      documentationURL:"https://github.com/artemiuss/" + type},
+    {type:outageType, name:outageTitle, description:"Review seven days of grid outages. Works without an inverter.", preview:true,
+      documentationURL:"https://github.com/artemiuss/" + type + "#grid-outages-card"});
   }
 })();

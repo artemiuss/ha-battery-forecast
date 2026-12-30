@@ -16,6 +16,8 @@ The estimate is off by default.
 2. Select **Show experimental grid restoration estimate in outage details**.
 3. Click **Apply settings** and save the dashboard.
 
+The [Grid Outages card](../README.md#grid-outages-card) has the same option.
+
 In YAML, set `estimate_restoration: true`. Remove the line or set it to `false` to turn the estimate off.
 
 Expand **Grid outages · last 7 days** while the grid is off to see it. The estimate is hidden while the grid is on or its state is unknown, and when grid history is unavailable.

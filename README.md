@@ -2,7 +2,7 @@
 
 [Project catalog](https://artemiuss.github.io/ha-power-suite/) · [Installation diagnostics](https://github.com/artemiuss/ha-power-suite/blob/main/docs/diagnostics.md)
 
-Estimate how long the house could run if the grid failed now, see when charging should finish and review recent grid outages.
+Estimate how long the house could run if the grid failed now, see when charging should finish and review recent grid outages. The outage history is also available as a [separate card](#grid-outages-card).
 
 [![CI](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/ci.yml)
 [![HACS validation](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-battery-forecast/actions/workflows/hacs.yml)
@@ -87,11 +87,32 @@ Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The 
 
 **Grid-off time does not establish battery runtime.** Solar power, a generator or a shutdown can change how long the battery actually supplied the house. Charge changes are in percentage points (pp). A drop from 82% to 74% contributes −8 pp. A rise contributes a positive value. The total includes only periods with valid charge history throughout. A count such as 3/4 means that three of four periods contributed.
 
-Periods shorter than **10 minutes** are hidden and left out of the count and the totals. A note shows how many. Change the limit under **Hide outages shorter than** in the visual editor or with `min_outage_minutes` in YAML. Use `0` to show every period. The ongoing outage is always shown. The limit applies to the observed part of a period, so a longer outage split by gaps in the history can also be hidden.
+Periods shorter than **10 minutes** are hidden and left out of the count and the totals. A note shows how many. Select **Show** next to it to list and count them until you leave the dashboard. Change the limit under **Hide outages shorter than** in the visual editor or with `min_outage_minutes` in YAML. Use `0` to show every period. The ongoing outage is always shown. The limit applies to the observed part of a period, so a longer outage split by gaps in the history can also be hidden.
 
 The card treats each recorded state as active until the next change. It counts only observed portions of grid-off periods within the seven-day window. An outage already in progress at the start has an unknown start time. Unknown and unavailable grid states split periods and leave gaps in the total. If the last recorded grid state disagrees with the live reading at query time, the card excludes that final interval. Silent sensor or Recorder failures can still go undetected.
 
 Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time shown above the totals. The card reads grid and charge history from Recorder on expansion and refreshes every 15 minutes while expanded. Cards with the same sensors, user and connection share the snapshot across averaging windows. It stays in memory only. Missing Recorder history leaves live estimates available.
+
+### Grid Outages card
+
+![Grid Outages card with simulated history](docs/grid-outages.png)
+
+The same history is available as its own card, always expanded. It needs only a grid availability sensor, so it also works without a battery or an inverter. Choose **Add card** and find **Grid Outages**. The card type is **custom:ha-grid-outages** and it comes with the same download.
+
+```yaml
+type: custom:ha-grid-outages
+grid: binary_sensor.inverter_grid
+soc: sensor.inverter_battery                      # Optional. Adds battery charge changes
+grid_frequency: sensor.inverter_grid_frequency    # Optional. Adds the longest outages on record
+min_outage_minutes: 10
+estimate_restoration: false
+```
+
+To avoid showing the history twice, turn off **Show grid outages of the last 7 days** in the Battery Forecast card (or set `show_outages: false`). Both cards share the loaded history. When the grid fails or returns, the separate card reloads the list after at least 10 seconds and no more than once a minute.
+
+**Longest outage in 30 days and on record.** Home Assistant deletes state changes after ten days by default but keeps hourly statistics. Select a grid frequency sensor in Hz that drops to zero without grid power and has long-term statistics. The card then finds the longest outage of the last 30 days and since the statistics began. These lengths are marked **about** because they come from hourly averages. They were within a minute of the exact history for most outages on one inverter, and up to half an hour too long where short interruptions came close together. A length without **about** comes from the exact seven-day history. Hours without statistics split an outage. The card loads the hourly statistics at most once in six hours while the page is open, roughly 0.8 MB for each year on record.
+
+### Restoration and schedule
 
 During an outage the card can also show how much longer similar past outages lasted. This [experimental restoration estimate](docs/restoration.md) is off by default and is not a schedule.
 

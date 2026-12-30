@@ -1,0 +1,291 @@
+const {chromium} = require("playwright");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const type = "ha-grid-outages";
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({offline:true,viewport:{width:360,height:900}});
+    const errors = [];
+    page.setDefaultTimeout(5000);
+    page.on("pageerror",err => errors.push(err.message));
+    await page.route("https://test.invalid/",route => route.fulfill({contentType:"text/html",body:"<!doctype html>"}));
+    await page.goto("https://test.invalid/");
+    await page.setContent('<body style="margin:12px;background:#eff4f7"></body>');
+    await page.addScriptTag({path:path.resolve(__dirname,"..","ha-battery-forecast.js")});
+    await page.evaluate(type => {
+      const start = Date.parse("2026-12-29T19:00:00Z");
+      window.clock = start;
+      Date.now = () => clock;
+      // Keep long timers aside so that the test decides when they fire.
+      const realTimeout = window.setTimeout;
+      window.timers = new Map();
+      let next = 1e6;
+      window.setTimeout = (fn,ms,...args) => {
+        if (!(ms >= 1000)) return realTimeout(fn,ms,...args);
+        timers.set(++next,{fn,ms});
+        return next;
+      };
+      const realClear = window.clearTimeout;
+      window.clearTimeout = id => { if (!timers.delete(id)) realClear(id); };
+      window.iso = minutes => new Date(start + minutes * 60000).toISOString();
+      window.events = (id,pairs) => pairs.map(([minutes,state]) => ({entity_id:id,state:String(state),last_changed:iso(minutes)}));
+      window.gridRows = [[-10080,"on"],[-3220,"off"],[-3040,"on"],[-1515,"off"],[-1470,"on"],
+        [-300,"off"],[-296,"on"],[-150,"off"],[-60,"on"]];
+      window.chargeRows = [[-11000,95],[-3041,80],[-1530,88],[-1470,85],[-190,82],[-70,74]];
+      window.queries = [];
+      window.ha = {
+        states:{
+          "binary_sensor.inverter_grid":{state:"on",last_changed:iso(-60),attributes:{}},
+          "sensor.inverter_battery":{state:"76",attributes:{unit_of_measurement:"%"}}
+        },
+        config:{time_zone:"America/New_York"}, connection:{},
+        callApi:async (_,url) => {
+          queries.push(url);
+          const rows = [];
+          if (url.includes("inverter_battery")) rows.push(events("sensor.inverter_battery",chargeRows));
+          rows.push(events("binary_sensor.inverter_grid",gridRows));
+          return rows;
+        }
+      };
+      window.Card = customElements.get(type);
+      window.config = {type:"custom:" + type,...Card.getStubConfig(ha)};
+      window.add = (options = {}) => {
+        const el = document.createElement(type);
+        el.setConfig({...config,...options});
+        el.hass = ha;
+        document.body.append(el);
+        return el;
+      };
+      window.fire = ms => {
+        const due = [...timers].filter(([,t]) => t.ms === ms);
+        for (const [id,{fn}] of due) { timers.delete(id); fn(); }
+        return due.length;
+      };
+    },type);
+    const queries = () => page.evaluate(() => queries.length);
+
+    // Available in the card picker, with sensors suggested.
+    assert.deepEqual(await page.evaluate(() => window.customCards.map(c => c.type)),["ha-battery-forecast",type]);
+    assert.deepEqual(await page.evaluate(() => config),
+      {type:"custom:" + type,grid:"binary_sensor.inverter_grid",soc:"sensor.inverter_battery"});
+    assert.deepEqual(await page.evaluate(() => Card.getStubConfig({states:{"binary_sensor.mains":{state:"on",attributes:{}}}})),
+      {grid:"binary_sensor.mains"});
+
+    // Expanded at once. It has no battery forecast and hides short periods.
+    await page.evaluate(() => { window.card = add(); });
+    const host = page.locator(type).first(), face = host.locator("ha-card"), records = host.locator(".records");
+    await records.getByText("Longest observed").waitFor();
+    const full = await face.innerText();
+    assert.match(full,/^Grid Outages\s+Grid on\s+Last 7 days\s+As of Dec 29, 14:00/);
+    assert.match(full,/Grid off · 3 periods\s+5 h 15 min\s+Longest observed\s+3 h 00 min\s+Net charge change\s+-26 pp/);
+    assert.match(full,/1 period shorter than 10 min not counted\s+Show/);
+    assert.doesNotMatch(full,/Reserve|backup|Time to full/i);
+    assert.equal(await queries(),1);
+    for (const width of [320,360]) {
+      await page.setViewportSize({width,height:900});
+      assert(await host.evaluate(el => {
+        const box = el.shadowRoot.querySelector("ha-card");
+        return box.scrollWidth <= box.clientWidth;
+      }));
+    }
+
+    // Short periods can be shown for a while. Live updates keep the choice.
+    await records.getByRole("button",{name:"Show"}).click();
+    assert.equal(await records.locator(".period").count(),4);
+    await page.evaluate(() => { card.hass = {...ha}; });
+    assert.equal(await records.locator(".period").count(),4);
+    await records.getByRole("button",{name:"Hide"}).click();
+    assert.equal(await records.locator(".period").count(),3);
+
+    // The other card and a second copy reuse the snapshot.
+    await page.evaluate(() => { window.second = add({min_outage_minutes:0}); });
+    await page.locator(type).nth(1).getByText("Grid off · 4 periods").waitFor();
+    assert.equal(await queries(),1);
+
+    // The grid fails. Show it live, wait for Recorder, then load the list once for both.
+    await page.evaluate(() => {
+      clock += 5 * 60000;
+      Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"off",last_changed:iso(5)});
+      gridRows.push([5,"off"]);
+      card.hass = second.hass = ha;
+      card.hass = second.hass = ha;
+    });
+    assert.match(await face.innerText(),/^Grid Outages\s+Grid off/);
+    assert.equal(await queries(),1);
+    await page.evaluate(() => { clock += 10000; });
+    assert.equal(await page.evaluate(() => fire(10000)),2);
+    await records.getByText(/ongoing/).waitFor();
+    await page.locator(type).nth(1).getByText(/ongoing/).waitFor();
+    assert.equal(await queries(),2);
+    assert.match(await records.locator(".period").first().innerText(),/Dec 29, 14:05 – ongoing\s+<1 min/);
+    // Another change soon after waits until a minute has passed since the last request.
+    await page.evaluate(() => {
+      clock += 10000;
+      Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:new Date(clock).toISOString()});
+      gridRows.push([(clock - Date.parse(iso(0))) / 60000,"on"]);
+      card.hass = second.hass = ha;
+    });
+    assert.equal(await page.evaluate(() => fire(10000)),0);
+    await page.evaluate(() => { clock += 50000; });
+    assert.equal(await page.evaluate(() => fire(50000)),2);
+    await page.waitForFunction(() => ![card,second].some(el => /ongoing/.test(el.shadowRoot.textContent)));
+    assert.equal(await queries(),3);
+    // A lost signal keeps the list and asks for nothing.
+    await page.evaluate(() => {
+      Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"unavailable",last_changed:new Date(clock).toISOString()});
+      card.hass = ha;
+    });
+    assert.match(await face.innerText(),/Grid unknown[\s\S]*Longest observed/);
+    assert.equal(await page.evaluate(() => fire(10000) + fire(60000)),0);
+    assert.equal(await queries(),3);
+
+    // Older periods stay open when the list reloads.
+    await page.evaluate(() => {
+      second.remove();
+      Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:iso(-60)});
+      gridRows = [[-10080,"on"],...Array.from({length:6},(_,i) => [[-900+i*100,"off"],[-850+i*100,"on"]]).flat()];
+      ha.connection = {};
+      card.hass = ha;
+    });
+    await records.getByText("1 older period").click();
+    assert.equal(await records.locator(".period:visible").count(),6);
+    await page.evaluate(() => { clock += 15 * 60000; window.old = card.shadowRoot.querySelector(".summary"); fire(15 * 60000); });
+    await page.waitForFunction(() => !old.isConnected);
+    assert.equal(await records.locator(".period:visible").count(),6);
+
+    // Hourly statistics reach further back than state changes.
+    await page.evaluate(() => {
+      const hour = 3600000, first = Date.parse(iso(0)) - 60 * 24 * hour;
+      ha.states["sensor.inverter_grid_frequency"] = {state:"50",attributes:{unit_of_measurement:"Hz"}};
+      window.frequency = {};
+      // Share of each hour with grid power. The rest of the 60 days is normal.
+      window.powered = {};
+      const lose = (from,shares) => shares.forEach((share,i) => { powered[from+i] = share; });
+      lose(100,[0.5,...Array(20).fill(0),0.25]);  // 21 h 15 min
+      lose(1000,[0.5,0,0,0,0,0.5]);               // 5 h
+      lose(1100,[0.1,0.1,0.1,0.1,0.1,0.1,0.1]);   // Seven short outages, not one long
+      lose(1200,[0,0,0]);                         // 3 h, then no data, then 3 h
+      lose(1205,[0,0,0]);
+      window.rows = Array.from({length:60*24},(_,i) => {
+        const share = powered[i] ?? 1;
+        return {start:first+i*hour,end:first+(i+1)*hour,mean:50*share,min:share === 1 ? 49.9 : 0,max:share ? 50.1 : 0};
+      }).filter((_,i) => i !== 1203 && i !== 1204);
+      window.calls = [];
+      ha.callWS = async message => { calls.push(message); return {"sensor.inverter_grid_frequency":rows}; };
+      gridRows = [[-10080,"on"],[-5000,"off"],[-4900,"on"],[-1000,"off"],[-996,"on"],[-600,"off"],[-420,"on"]];
+      chargeRows = [[-11000,96],[-4950,91],[-3000,97],[-500,88],[-430,81]];
+      window.config = {type:config.type,...Card.getStubConfig(ha)};
+      ha.connection = {};
+      card.setConfig(config);
+    });
+    assert.equal(await page.evaluate(() => config.grid_frequency),"sensor.inverter_grid_frequency");
+    await records.getByText(/Longest since/).waitFor();
+    assert.match(await records.innerText(),
+      /Longest observed\s+3 h 00 min\s+Longest in 30 days · Dec 11\s+about 5 h 00 min\s+Longest since Oct 30 · Nov 3\s+about 21 h 15 min/);
+    assert.deepEqual(await page.evaluate(() => calls.map(c => [c.type,c.period,c.statistic_ids])),
+      [["recorder/statistics_during_period","hour",["sensor.inverter_grid_frequency"]]]);
+    for (const width of [320,360]) {
+      await page.setViewportSize({width,height:900});
+      if (process.env.OUTAGE_CARD_PNG && width === 360) await host.screenshot({path:process.env.OUTAGE_CARD_PNG});
+      // Values must end inside the card padding, not only inside the card.
+      assert(await host.evaluate(el => {
+        const edge = el.shadowRoot.querySelector(".outages").getBoundingClientRect().right;
+        return [...el.shadowRoot.querySelectorAll(".line > b")].every(b => {
+          const range = document.createRange();
+          range.selectNodeContents(b);
+          return range.getBoundingClientRect().right <= edge + 0.5;
+        });
+      }));
+    }
+    // An exact length replaces the estimate of the same outage. Statistics are reused.
+    await page.evaluate(() => {
+      gridRows = [[-10080,"on"],[-600,"off"],[-180,"on"]];
+      card.setConfig(config);
+      clock += 15 * 60000;
+      card.setConfig(config);
+    });
+    await records.getByText(/Longest since/).waitFor();
+    assert.match(await records.innerText(),/Longest in 30 days · Dec 29\s+7 h 00 min/);
+    assert.equal(await page.evaluate(() => calls.length),1);
+    // Less than 30 days of statistics, then none.
+    await page.evaluate(() => {
+      rows = rows.slice(-24*20);
+      ha.connection = {};
+      card.hass = ha;
+    });
+    await records.getByText(/Longest since Dec 9 · Dec/).waitFor();
+    assert.doesNotMatch(await records.innerText(),/30 days/);
+    await page.evaluate(() => {
+      rows = [];
+      ha.connection = {};
+      card.hass = ha;
+    });
+    await records.getByText(/No long-term statistics/).waitFor();
+    // A failed request is repeated on the next refresh. Dates from another year show it.
+    await page.evaluate(() => {
+      const hour = 3600000, first = Date.parse("2025-11-01T12:00:00Z");
+      rows = Array.from({length:48},(_,i) => ({start:first+i*hour,end:first+(i+1)*hour,
+        mean:i > 9 && i < 20 ? 0 : 50,min:i > 9 && i < 20 ? 0 : 49.9,max:i > 9 && i < 20 ? 0 : 50.1}));
+      clock += 15 * 60000;
+      fire(15 * 60000);
+    });
+    await records.getByText("Longest since Nov 1, 2025 · Nov 1, 2025").waitFor();
+    assert.match(await records.innerText(),/Longest in 30 days · Dec 29\s+7 h 00 min\s+Longest since[^\n]+\s+about 10 h 00 min/);
+    assert.match(await records.innerText(),/Longest observed\s+7 h 00 min/);
+    await page.evaluate(() => { delete config.grid_frequency; });
+
+    // The battery sensor is optional.
+    await page.evaluate(() => {
+      queries.length = 0;
+      const {soc,...rest} = config;
+      card.setConfig(rest);
+    });
+    await records.getByText("Longest observed").waitFor();
+    assert.doesNotMatch(await face.innerText(),/charge|battery/i);
+    assert.match(await page.evaluate(() => queries[0]),/filter_entity_id=binary_sensor\.inverter_grid&/);
+
+    // Wrong settings explain themselves. Failed history does too.
+    const shown = async options => {
+      await page.evaluate(options => card.setConfig({...config,...options}),options);
+      return face.innerText();
+    };
+    assert.match(await shown({grid:""}),/Select Grid availability/);
+    assert.match(await shown({soc:"sensor.missing"}),/Select a battery charge sensor/);
+    assert.match(await shown({grid_frequency:"sensor.inverter_battery"}),/Select a grid frequency sensor/);
+    assert.match(await shown({min_outage_minutes:-1}),/Shortest outage to show/);
+    await page.evaluate(() => {
+      ha.connection = {};
+      ha.callApi = async () => { throw Error("Recorder unavailable"); };
+      card.setConfig(config);
+    });
+    await records.getByText(/Grid history unavailable/).waitFor();
+
+    // Visual editor.
+    await page.evaluate(() => {
+      window.editor = Card.getConfigElement();
+      editor.setConfig(config);
+      editor.hass = ha;
+      editor.addEventListener("config-changed",e => { window.result = e.detail.config; });
+      document.body.append(editor);
+    });
+    const apply = page.getByRole("button",{name:"Apply settings"});
+    assert(await apply.isEnabled());
+    await page.getByLabel(/Battery charge/).selectOption("");
+    await page.getByLabel(/Grid frequency/).selectOption("sensor.inverter_grid_frequency");
+    await page.getByLabel(/Hide outages shorter than/).fill("5");
+    await page.getByRole("checkbox",{name:/restoration estimate/}).check();
+    await apply.click();
+    assert.deepEqual(await page.evaluate(() => result),{type:"custom:" + type,grid:"binary_sensor.inverter_grid",
+      soc:"",grid_frequency:"sensor.inverter_grid_frequency",min_outage_minutes:5,estimate_restoration:true});
+    await page.getByLabel("Grid availability").selectOption("");
+    assert(await apply.isDisabled());
+    await page.getByRole("button",{name:"Detect sensors"}).click();
+    assert(await apply.isEnabled());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+
+    assert.deepEqual(errors,[]);
+    console.log("PASS separate outage card, shared history, grid changes, optional battery and editor");
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
