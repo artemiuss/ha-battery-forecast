@@ -3,6 +3,9 @@
 ## v0.19.2
 
 - Use the Home Assistant font. On Windows the card used the system font next to cards in Roboto.
+- Keep the red **Grid off** badge visible in browsers without `color-mix()`, such as old wall tablets.
+- Keep keyboard focus in the Grid Outages card during live updates.
+- Keep the separator next to its date on narrow cards.
 
 [Compare with v0.19.1](https://github.com/artemiuss/ha-battery-forecast/compare/v0.19.1...v0.19.2)
 

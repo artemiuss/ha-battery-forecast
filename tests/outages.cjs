@@ -284,6 +284,11 @@ const type = "ha-grid-outages";
     assert(right.left > left.right && right.top === left.top);
     if (process.env.OUTAGE_WIDE_PNG) await host.screenshot({path:process.env.OUTAGE_WIDE_PNG});
     await page.setViewportSize({width:360,height:900});
+    // A live update keeps keyboard focus.
+    const outagesList = host.locator("summary").filter({hasText:"List of outages"});
+    await outagesList.focus();
+    await page.evaluate(() => { card.hass = {...ha}; });
+    assert.equal(await host.evaluate(el => el.shadowRoot.activeElement?.textContent),"List of outages");
     // A finger needs about 40 px, whatever the visible size.
     const small = await host.evaluate(el => [...el.shadowRoot.querySelectorAll("button,summary")].filter(item => item.checkVisibility() && !item.closest(".day"))
       .map(item => [item.textContent,item.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(item,"::after").top)]).filter(([,height]) => height < 40));

@@ -24,7 +24,7 @@
     .verdict~small{margin-left:28px}
     .chip.on{--tone:var(--success-color,#2e7d32)}
     .chip.on svg{fill:var(--tone)}
-    .chip.off{background:color-mix(in srgb,var(--error-color,#ad3021) 80%,#000);color:#fff}
+    .chip.off{background:var(--error-color,#ad3021) linear-gradient(#0003,#0003);color:#fff}
     ha-card:has(>header>.chip.off){outline:2px solid var(--error-color,#ad3021);outline-offset:-2px}
     .accent,button{color:var(--primary-color,#087b79)}
     .line{margin-top:14px;overflow-wrap:anywhere}
@@ -271,6 +271,7 @@
     getCardSize() { return 8; }
     render() {
       if (!this.config || !this.ha || !this.isConnected) return;
+      const active = this.shadowRoot.activeElement;
       const body = node("ha-card"), head = node("header");
       head.append(node("h2",outageTitle));
       body.append(head);
@@ -285,6 +286,7 @@
         body.append(node("div",err.message,"warn"));
       }
       this.shadowRoot.replaceChildren(style.cloneNode(true),body);
+      if (active?.isConnected) active.focus({preventScroll:true});
     }
   }
 
@@ -802,7 +804,7 @@
     if (stats.incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
     const metric = (label,value,date) => {
       const line = group("line",node("small",label),node("b",value));
-      if (date) line.firstChild.append(" · ",node("span",date,"date"));
+      if (date) line.firstChild.append(" ",node("span","· " + date,"date"));
       return line;
     };
     const year = new Intl.DateTimeFormat("en-US",{timeZone:zone,year:"numeric"});
