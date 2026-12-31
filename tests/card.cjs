@@ -353,11 +353,11 @@ assert.equal(manifest.content_in_root,true);
     });
     assert.equal(await page.evaluate(() => queries.length),0);
     await toggle.click();
-    await records.getByText("Longest observed").waitFor();
+    await records.getByText("Longest in 7 days").waitFor();
     assert.deepEqual(await page.evaluate(() => queries),[["GET",
       "history/period/2026-12-22T19:00:00.000Z?filter_entity_id=binary_sensor.inverter_grid%2Csensor.inverter_battery&no_attributes&end_time=2026-12-29T19:00:00.000Z"]]);
     assert.match(await records.innerText(),/Dec 29, 14:00 · America\/New_York/);
-    assert.match(await records.innerText(),/Grid off · 3 periods\s+5 h 15 min\s+Longest observed · Dec 27\s+3 h 00 min/);
+    assert.match(await records.innerText(),/Grid off · 3 periods\s+5 h 15 min\s+Longest in 7 days · Dec 27\s+3 h 00 min/);
     assert.match(await records.innerText(),/Net charge change\s+-26 pp/);
     assert.match(await records.locator(".period").first().innerText(),/Dec 29, 11:30 – 13:00\s+1 h 30 min\s+Charge 82% → 74% \(-8 pp\)/);
     await page.evaluate(() => { card.hass = {...ha}; });
@@ -375,7 +375,7 @@ assert.equal(manifest.content_in_root,true);
       document.body.append(other);
       other.shadowRoot.querySelector(".outages").open = true;
     });
-    await host.last().getByText("Longest observed").waitFor();
+    await host.last().getByText("Longest in 7 days").waitFor();
     await page.evaluate(() => {
       other.remove();
       ha.states[config.grid].state = "unavailable";
@@ -388,7 +388,7 @@ assert.equal(manifest.content_in_root,true);
       card.setConfig({...config,minutes:"0"});
     });
     await toggle.click();
-    await records.getByText("Longest observed").waitFor();
+    await records.getByText("Longest in 7 days").waitFor();
     assert.equal(await page.evaluate(() => queries.length),1);
 
     // Truncated history, signal loss, a gap in SOC and an ongoing outage.
@@ -408,9 +408,9 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await records.innerText(),/Net charge change \(3\/4\)\s+-8 pp/);
     const periods = await records.locator(".period").allInnerTexts();
     assert.match(periods[0],/ongoing\s+1 h 00 min/);
-    assert.match(periods[1],/Start unknown\s+Charge 75% → 77% \(\+2 pp\)/);
-    assert.match(periods[2],/End unknown\s+Charge change unknown/);
-    assert.match(periods[3],/0 h 30 min\s+Start unknown/);
+    assert.match(periods[1],/Real start unknown, no grid reading before\s+Charge 75% → 77% \(\+2 pp\)/);
+    assert.match(periods[2],/Real end unknown, grid reading lost\s+Charge change unknown/);
+    assert.match(periods[3],/0 h 30 min\s+Real start unknown, no grid reading before/);
 
     const newSession = async (grid,charge,live="on") => {
       await page.evaluate(([g,s,state]) => {
@@ -425,7 +425,7 @@ assert.equal(manifest.content_in_root,true);
     };
     assert.match(await newSession([[-11000,"on"]]),/No timed outages in recorded grid history/);
     assert.match(await newSession([[-11000,"on"],[-10,"off"]]),/Partial grid history[\s\S]*No timed outages/);
-    assert.match(await newSession([[-10,"off"]],[],"off"),/Partial grid history[\s\S]*Start unknown\s+Charge change unknown/);
+    assert.match(await newSession([[-10,"off"]],[],"off"),/Partial grid history[\s\S]*Real start unknown, no grid reading before\s+Charge change unknown/);
     assert.match(await newSession([[-11000,"on"],[-3,"off"],[-2.5,"on"]],[[-1,80]]),
       /<1 min\s+Charge change unknown/);
     const six = Array.from({length:6},(_,i) => [[-100+i*10,"off"],[-95+i*10,"on"]]).flat();
@@ -446,7 +446,7 @@ assert.equal(manifest.content_in_root,true);
     const levels = [[-11000,90],[-250,80],[-195,79],[-95,70]];
     await limit();
     let shown = await newSession(mixed,levels);
-    assert.match(shown,/Grid off · 2 periods\s+1 h 10 min\s+Longest observed · Dec 29\s+1 h 00 min\s+Net charge change\s+-11 pp/);
+    assert.match(shown,/Grid off · 2 periods\s+1 h 10 min\s+Longest in 7 days · Dec 29\s+1 h 00 min\s+Net charge change\s+-11 pp/);
     assert.match(shown,/2 periods shorter than 10 min not counted\s+Show/);
     assert.equal(await records.locator(".period").count(),2);
     await records.getByRole("button",{name:"Show"}).click();
@@ -458,7 +458,7 @@ assert.equal(manifest.content_in_root,true);
     const before = await page.evaluate(() => queries.length);
     await limit(0);
     await toggle.click();
-    await records.getByText("Longest observed").waitFor();
+    await records.getByText("Longest in 7 days").waitFor();
     shown = await records.innerText();
     assert.match(shown,/Grid off · 4 periods[\s\S]*Net charge change\s+-20 pp/);
     assert.doesNotMatch(shown,/shorter/);

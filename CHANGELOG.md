@@ -2,7 +2,8 @@
 
 ## v0.17.1
 
-- Show the date of the longest outage of the last seven days, like the other longest outages.
+- Name the longest outages by period: in 7 days, in 30 days and on record. Show the date of each and when the records begin.
+- Say in plain words why the real start or end of a period is unknown.
 
 [Compare with v0.17.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.17.0...v0.17.1)
 

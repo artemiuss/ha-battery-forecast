@@ -676,12 +676,12 @@
       if (records === undefined) return [];
       if (!records) return [node("small","No long-term statistics for the grid frequency sensor.","warn")];
       const month = end - 30 * 86400000;
-      return [[month,"Longest in 30 days"],[records.since,"Longest since " + day(records.since)]]
+      return [[month,"Longest in 30 days"],[records.since,"Longest on record"]]
         .filter(([time],i) => i || records.since < month).map(([time,label]) => {
           const top = longestSince(time,records,stats.spans);
           return metric(label + (top ? " · " + day(top.from) : ""),
             top ? (top.rough ? "about " : "") + elapsed(top.elapsed) : "None");
-        });
+        }).concat(node("small","Records since " + day(records.since)));
     }
     const note = short ? group("line",node("small",(view.all ? "Including " : "") + short +
       (short === 1 ? " period" : " periods") + " shorter than " + least + " min" +
@@ -692,7 +692,7 @@
       return result;
     }
     result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)),
-      metric("Longest observed · " + day(longest.from),elapsed(longest.elapsed)));
+      metric("Longest in 7 days · " + day(longest.from),elapsed(longest.elapsed)));
     result.append(...recordRows());
     if (view.charge) result.append(
       metric("Net charge change" + (measured && measured < spans.length ? " (" + measured + "/" + spans.length + ")" : ""),
@@ -714,7 +714,8 @@
         date.format(from) === date.format(until) ? clock.format(until) : timestamp(until));
       const row = group("period",metric(range,elapsed(ms)));
       if (partial || interrupted) row.append(node("small",[
-        partial && "Start unknown",interrupted && "End unknown"
+        partial && "Real start unknown, no grid reading before",
+        interrupted && "Real end unknown, grid reading lost"
       ].filter(Boolean).join(" · "),"warn"));
       if (lost) row.append(lostNote(lost));
       if (view.charge) row.append(node("small",charge ? "Charge " + charge.before + "% → " + charge.after +
