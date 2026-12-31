@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.19.1
+
+- Show the outage chart and the longest outages side by side when the Grid Outages card is at least 640 px wide. Narrow cards look as before.
+- Show the grid state as a badge with an icon: green for on, red for off, amber for unknown. The card also gets a red outline while the grid is off.
+- Show the planned outage in one line with its length, and mark whether the charge would last. Repeated notes moved to the documentation.
+- Show one row when the longest outage in 7 and 30 days is the same.
+- Enlarge the touch areas of buttons without changing their look.
+
+[Compare with v0.19.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.19.0...v0.19.1)
+
 ## v0.19.0
 
 - Fold the ±20% load, the projected charge and the forecast checks of the Battery Forecast card into **Details**.

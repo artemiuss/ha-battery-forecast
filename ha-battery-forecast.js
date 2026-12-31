@@ -13,6 +13,19 @@
     header{margin-bottom:18px;flex-wrap:wrap}
     strong{display:block;font-size:30px;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
     small,label{display:block;color:var(--secondary-text-color,#536e80);font-size:13px}
+    .chip{display:inline-flex;align-items:center;gap:6px;flex:none;border-radius:99px;padding:5px 12px 5px 9px;font-size:14px;line-height:18px;font-weight:700;--tone:var(--warning-color,#b26a00);background:color-mix(in srgb,var(--tone) 22%,transparent);color:var(--primary-text-color,#193549)}
+    .chip svg{width:16px;height:16px;fill:currentColor}
+    .when{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 12px;margin:2px 0 8px}
+    .when b,.schedule .when b{font-size:20px;letter-spacing:-.02em;text-align:left}
+    .when span{color:var(--secondary-text-color,#536e80)}
+    .verdict{display:flex;gap:8px;font-weight:600}
+    .verdict svg{flex:none;width:20px;height:20px;margin-top:1px;fill:var(--success-color,#2e7d32)}
+    .verdict.short svg{fill:var(--error-color,#ad3021)}
+    .verdict~small{margin-left:28px}
+    .chip.on{--tone:var(--success-color,#2e7d32)}
+    .chip.on svg{fill:var(--tone)}
+    .chip.off{background:color-mix(in srgb,var(--error-color,#ad3021) 80%,#000);color:#fff}
+    ha-card:has(>header>.chip.off){outline:2px solid var(--error-color,#ad3021);outline-offset:-2px}
     .accent,button{color:var(--primary-color,#087b79)}
     .line{margin-top:14px;overflow-wrap:anywhere}
     b{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -22,11 +35,17 @@
     button,input,select{background:var(--card-background-color,#fff);font:inherit;color:inherit;border:1px solid var(--divider-color,#bcced8);border-radius:9px;padding:10px}
     input,select{display:block;width:100%;margin:4px 0 10px;color:var(--primary-text-color,#193549);font-size:15px}
     button{cursor:pointer;font-weight:600}
+    button,summary{position:relative}
+    button::after,summary::after{content:"";position:absolute;inset:-7px 0}
+    summary::after{inset:-10px 0}
+    .date{white-space:nowrap}
     button:disabled{opacity:.5;cursor:default}
     button.primary{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
     .windows{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
     .windows button{font-size:13px;padding:4px 9px;background:none}
     .windows button[aria-pressed=true]{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
+    .panel{container-type:inline-size}
+    @container (max-width:300px){.windows{gap:4px}.windows button{padding:4px 6px}}
     .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     .panel{padding:15px;border-radius:12px;background:var(--secondary-background-color,#eff6f8);margin:14px 0}
     .projection{margin-top:14px;color:var(--primary-color,#087b79)}
@@ -50,7 +69,8 @@
     .outages .line>b,.outages .line>button{flex:none}
     .restoration .line>b{flex:initial}
     .outages button{font-size:13px;padding:5px 9px}
-    .outages.always{border-top:0;margin:0;padding-top:0}
+    .outages.always{border-top:0;margin:0;padding-top:0;container-type:inline-size}
+    @container (min-width:640px){.wide{display:grid;grid-template-columns:1fr 1fr;gap:0 32px;align-items:start}}
     .period{border-top:1px solid var(--divider-color,#e4edf1);padding-top:5px}
     .days{display:grid;grid-template-columns:auto 1fr auto;gap:7px 10px;align-items:center;margin:14px 0 4px;font-size:13px}
     .days>span{color:var(--secondary-text-color,#536e80);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -79,6 +99,26 @@
     const el = node("div", null, cls);
     el.append(...nodes);
     return el;
+  }
+  // The words and the icon carry the state, so color is never the only sign.
+  const icons = {on:"M7 2V13H10V22L17 10H13L17 2H7Z",
+    off:"M17 10H13L17 2H7V4.18L15.46 12.64M3.27 3L2 4.27L7 9.27V13H10V22L13.58 15.86L17.73 20L19 18.73L3.27 3Z",
+    good:"M21 7L9 19L3.5 13.5L4.91 12.09L9 16.17L19.59 5.59L21 7Z",bad:"M13 14H11V9H13M13 18H11V16H13M1 21H23L12 2L1 21Z"};
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    const path = document.createElementNS(svg.namespaceURI,"path");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    path.setAttribute("d",icons[name]);
+    svg.append(path);
+    return svg;
+  }
+  function gridChip(state) {
+    const known = state === "on" || state === "off";
+    const chip = node("b",null,"chip" + (known ? " " + state : ""));
+    if (known) chip.append(icon(state));
+    chip.append("Grid " + (known ? state : "unknown"));
+    return chip;
   }
   function bar(percent, color) {
     const fill = node("div", null, "bar");
@@ -237,8 +277,7 @@
       try {
         validateOutages(this.ha,this.config);
         const grid = this.ha.states[this.config.grid].state;
-        head.append(node("b",grid === "on" ? "Grid on" : grid === "off" ? "Grid off" : "Grid unknown",
-          grid === "on" ? "accent" : "warn"));
+        head.append(gridChip(grid));
         body.append(outagePanel(this,true));
         followGrid(this);
         updateCurrent(this);
@@ -761,21 +800,28 @@
     const result = group("summary");
     result.append(node("small","As of " + timestamp(end) + (zone ? " · " + zone : "")));
     if (stats.incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
-    const metric = (label,value) => group("line",node("small",label),node("b",value));
+    const metric = (label,value,date) => {
+      const line = group("line",node("small",label),node("b",value));
+      if (date) line.firstChild.append(" · ",node("span",date,"date"));
+      return line;
+    };
     const year = new Intl.DateTimeFormat("en-US",{timeZone:zone,year:"numeric"});
     const day = ms => date.format(ms) + (year.format(ms) === year.format(end) ? "" : ", " + year.format(ms));
     function recordRows() {
       const {records} = view;
       if (records === undefined) return [];
       if (!records) return [node("small","No long-term statistics for the grid frequency sensor.","warn")];
-      const month = end - 30 * 86400000;
+      const month = end - 30 * 86400000, recent = longestSince(month,records,stats.spans);
+      // The same outage needs only one row.
+      const both = records.since < month && longest && recent?.from === longest.from;
+      if (both) week.firstChild.firstChild.data = "Longest in 7 and 30 days";
       return [[month,"Longest in 30 days"],[records.since,"Longest on record"]]
-        .filter(([time],i) => i || records.since < month).map(([time,label]) => {
+        .filter(([time],i) => i || (records.since < month && !both)).map(([time,label]) => {
           const top = longestSince(time,records,stats.spans);
-          return metric(label + (top ? " · " + day(top.from) : ""),
-            top ? (top.rough ? "about " : "") + elapsed(top.elapsed) : "None");
+          return metric(label,top ? (top.rough ? "about " : "") + elapsed(top.elapsed) : "None",top && day(top.from));
         }).concat(node("small","Records since " + day(records.since)));
     }
+    const week = longest && metric("Longest in 7 days",elapsed(longest.elapsed),day(longest.from));
     const note = short ? group("line",node("small",(view.all ? "Including " : "") + short +
       (short === 1 ? " period" : " periods") + " shorter than " + least + " min" +
       (view.all ? "" : " not counted")),button(view.all ? "Hide" : "Show",toggle)) : "";
@@ -784,7 +830,10 @@
         "No timed outages in recorded grid history."),...recordRows(),note);
       return result;
     }
-    result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)));
+    // Side by side on a wide card, one below the other on a narrow one.
+    const chart = node("div"), facts = node("div");
+    result.append(group("wide",chart,facts));
+    chart.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)));
     const rangeOf = ({from,until,ongoing}) => timestamp(from) + " – " + (ongoing ? "ongoing" :
       date.format(from) === date.format(until) ? clock.format(until) : timestamp(until));
     const describe = ({from,until,elapsed:ms,partial,ongoing,interrupted,charge,lost}) => {
@@ -799,14 +848,14 @@
       return row;
     };
     const picked = spans.find(span => span.from === view.picked);
-    result.append(dayChart(stats,spans,end,zone,picked?.from,pick,span => rangeOf(span) + ", " + elapsed(span.elapsed)),
+    chart.append(dayChart(stats,spans,end,zone,picked?.from,pick,span => rangeOf(span) + ", " + elapsed(span.elapsed)),
       picked ? describe(picked) : node("small","Red: grid off. Choose an outage for details."));
-    if (stats.gaps.length) result.append(node("small","Hatched: no grid reading."));
-    result.append(metric("Longest in 7 days · " + day(longest.from),elapsed(longest.elapsed)),...recordRows(),note);
+    if (stats.gaps.length) chart.append(node("small","Hatched: no grid reading."));
+    facts.append(week,...recordRows(),note);
     const list = node("details");
     list.open = view.list;
     list.append(node("summary","List of outages"),...spans.map(describe).reverse());
-    result.append(list);
+    facts.append(list);
     return result;
   }
 
@@ -1079,41 +1128,36 @@
   function schedulePanel(hass, c, {soc,reserve,watts,runtime}, gridOn) {
     const now = Date.now(), zone = hass.config?.time_zone;
     const {reason,late,start = now,end,open} = scheduledReturn(hass,c.outage_schedule,now,gridOn);
-    const panel = group("panel schedule",node("small","Outage schedule"));
-    if (reason) {
-      panel.append(node("div",reason,late ? "warn" : null));
-      return panel;
-    }
+    if (reason) return group("panel schedule",node("small","Outage schedule"),node("div",reason,late ? "warn" : null));
     const day = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric"});
     const clock = new Intl.DateTimeFormat("en-US",{timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
-    const time = at => (day.format(at) === day.format(now) ? "" : day.format(at) + ", ") + clock.format(at);
-    const hours = (end - start) / 3600000;
-    const line = (label,value) => panel.append(group("line",node("small",label),node("b",value)));
-    if (gridOn) {
-      if (start > now) line("Next planned outage",time(start));
-      else panel.append(node("div","An outage is planned now, but the grid is still on."));
-      line(open ? "Planned until at least" : "Planned end",time(end));
-      line(start > now ? "Length" : "Time left",(open ? "At least " : "") + duration(hours * 60));
-    } else line(open ? "Power off at least until" : "Power due back",time(end) + " · " + duration(hours * 60));
+    const time = (at,near = now) => (day.format(at) === day.format(near) ? "" : day.format(at) + ", ") + clock.format(at);
+    const hours = (end - start) / 3600000, ahead = gridOn && start > now, least = open ? "at least " : "";
+    const [label,when,length] = ahead ?
+      ["Next planned outage",time(start) + " – " + least + time(end,start),least + duration(hours * 60)] : gridOn ?
+      ["Outage planned now, but the grid is on","Until " + least + time(end),least + duration(hours * 60) + " left"] :
+      [open ? "Power planned off at least until" : "Power planned back at",time(end),"in " + duration(hours * 60)];
+    const panel = group("panel schedule",node("small",label),group("when",node("b",when),node("span",length)));
+    const verdict = (good,text) => panel.append(group("verdict" + (good ? "" : " short"),icon(good ? "good" : "bad"),node("span",text)));
     if (watts > 0) {
       const usable = Math.max(soc - reserve,0);
       if (runtime >= hours) {
         const left = soc - rateAt(watts,c) * hours;
-        panel.append(node("div",(gridOn ? "The charge now should last that long" : "Battery should last until then") +
-          ", with about " + Math.floor(left) + "% left.","accent"));
+        verdict(true,(gridOn ? "The charge now should last" : "Battery should last until then") +
+          ", about " + Math.floor(left) + "% left");
         if (usable / rateAt(watts * 1.2,c) < hours)
           panel.append(node("small","Little margin. It would fall short at +20% load."));
       } else {
-        panel.append(node("div",(gridOn ? "The charge now falls" : "Battery falls") + " about " + duration(Math.max(1,(hours - runtime) * 60)) + " short.","warn"));
+        verdict(false,(gridOn ? "The charge now falls" : "Battery falls") + " about " +
+          duration(Math.max(1,(hours - runtime) * 60)) + " short");
         // Round down so that the suggested load really reaches the return time.
         const limit = Math.floor(usable * c.capacity_wh / 100 / hours / c.loss / 10) * 10;
         panel.append(node("small",usable / rateAt(limit,c) >= hours ?
           "Keep the average load under " + limit + " W, at least " + Math.ceil(watts - limit) + " W less." :
           "Reducing the load alone is not enough."));
       }
-      if (gridOn) panel.append(node("small","Uses the charge now. Later charging or discharging is not counted."));
     }
-    panel.append(node("small",open ? "No schedule applies after that yet." : "Planned time, not a guarantee."));
+    if (open) panel.append(node("small","No schedule applies after that yet."));
     return panel;
   }
 
@@ -1252,7 +1296,7 @@
     const full = soc === 100 ? 0 : power === null || power >= -50 ? null : soc < c.knee ?
       c.correction * (c.knee - soc) * c.wh_per_percent * 60 / -power + c.tail_min :
       c.tail_min * (100 - soc) / (100 - c.knee);
-    head.append(node("b",grid === "on" ? "Grid on" : "Grid off",grid === "on" ? "accent" : "warn"));
+    head.append(gridChip(grid));
     body.append(group("line",node("strong",soc + "%"),node("small","Reserve " + reserve + "%")),bar(soc));
     const backup = group("panel",node("small",grid === "on" ? "Backup if power fails" : "Remaining backup"),
       node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"));

@@ -172,6 +172,10 @@ assert.equal(manifest.content_in_root,true);
         await host.screenshot({path:path.join(process.env.GALLERY, type + "-" + mode + ".png")});
       }
     }
+    // A finger needs about 40 px, whatever the visible size.
+    const small = await host.evaluate(el => [...el.shadowRoot.querySelectorAll("button,summary")].filter(item => item.checkVisibility() && !item.closest(".day"))
+      .map(item => [item.textContent,item.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(item,"::after").top)]).filter(([,height]) => height < 40));
+    assert.deepEqual(small,[]);
     assert.match(await host.locator(".projection").getAttribute("aria-label"),/76% now, 43% after 6 h 10 min, reserve 10% after 12 h 20 min/);
     await page.evaluate(() => {
       const realNow = Date.now;
@@ -689,10 +693,10 @@ assert.equal(manifest.content_in_root,true);
 
     // 70 usable points at 10 points per hour against 4 hours.
     const enough = await schedule(noon);
-    assert.match(enough,/Power due back\s+18:00 · 4 h 00 min\s+Battery should last until then, with about 40% left\.\s+Planned time, not a guarantee/);
+    assert.match(enough,/Power planned back at\s+18:00\s+in 4 h 00 min\s+Battery should last until then, about 40% left$/);
     assert.doesNotMatch(enough,/margin/);
-    assert.match(await schedule(noon,{},{zone:"America/New_York"}),/11:00 · 4 h 00 min/);
-    assert.match(await schedule(noon,{},{values:{soc:50}}),/with about 10% left/);
+    assert.match(await schedule(noon,{},{zone:"America/New_York"}),/11:00\s+in 4 h 00 min/);
+    assert.match(await schedule(noon,{},{values:{soc:50}}),/then, about 10% left/);
     assert.match(await schedule(noon,{},{values:{soc:54}}),/Little margin\. It would fall short at \+20% load/);
     if (process.env.SCHEDULE_PNG) await schedule(noon,{},{values:{soc:38}});
     for (const width of [320,360]) {
@@ -704,12 +708,12 @@ assert.equal(manifest.content_in_root,true);
 
     // The suggested load must itself reach the return time.
     assert.match(await schedule(noon,{},{values:{soc:35}}),
-      /Battery falls about 1 h 30 min short\.\s+Keep the average load under 620 W, at least 380 W less/);
+      /Battery falls about 1 h 30 min short\s+Keep the average load under 620 W, at least 380 W less/);
     assert.match(await schedule(noon,{},{values:{soc:35,load:620}}),/should last/);
     // The estimate never drains slower than 50 W, so less load cannot help.
     assert.match(await schedule(noon,{},{values:{soc:11}}),/Reducing the load alone is not enough/);
     assert.doesNotMatch(await schedule(noon,{},{values:{soc:11}}),/under \d+ W/);
-    assert.match(await schedule(noon,{},{values:{soc:10}}),/falls about 4 h 00 min short\.\s+Reducing the load alone is not enough/);
+    assert.match(await schedule(noon,{},{values:{soc:10}}),/falls about 4 h 00 min short\s+Reducing the load alone is not enough/);
     assert.doesNotMatch(await schedule(noon,{},{values:{load:0}}),/Battery|Keep/);
 
     // Never give a time when the schedule is not in force.
@@ -726,19 +730,19 @@ assert.equal(manifest.content_in_root,true);
     // Outside an outage the sensors describe the next one.
     const next = {electricity:"normal",next_planned_outage:"2026-12-30T14:00:00+00:00",next_connectivity:"2026-12-30T18:00:00+00:00"};
     assert.match(await schedule(noon,next),/No outage is scheduled now/);
-    assert.match(await schedule("2026-12-30T14:05:00Z",next),/Power due back\s+20:00 · 3 h 55 min/);
+    assert.match(await schedule("2026-12-30T14:05:00Z",next),/Power planned back at\s+20:00\s+in 3 h 55 min/);
     assert.match(await schedule("2026-12-30T16:00:00Z"),/scheduled return time has passed/);
 
     // Days are published separately and end at midnight in Kyiv.
     const midnight = {next_connectivity:"2026-12-30T22:00:00+00:00"};
     for (const status of ["waiting_for_schedule","emergency_shutdowns",null]) {
       const shown = await schedule("2026-12-30T20:00:00Z",{...midnight,status_tomorrow:status});
-      assert.match(shown,/Power off at least until\s+Dec 31, 00:00 · 2 h 00 min\s+Battery should last[\s\S]+No schedule applies after that yet/);
+      assert.match(shown,/Power planned off at least until\s+Dec 31, 00:00\s+in 2 h 00 min\s+Battery should last[\s\S]+No schedule applies after that yet/);
     }
     for (const status of ["schedule_applies","no_outages"])
-      assert.match(await schedule("2026-12-30T20:00:00Z",{...midnight,status_tomorrow:status}),/Power due back\s+Dec 31, 00:00/);
+      assert.match(await schedule("2026-12-30T20:00:00Z",{...midnight,status_tomorrow:status}),/Power planned back at\s+Dec 31, 00:00/);
     const across = {next_connectivity:"2026-12-31T00:00:00+00:00"};
-    assert.match(await schedule("2026-12-30T20:00:00Z",across),/Power due back\s+Dec 31, 02:00 · 4 h 00 min/);
+    assert.match(await schedule("2026-12-30T20:00:00Z",across),/Power planned back at\s+Dec 31, 02:00\s+in 4 h 00 min/);
     assert.match(await schedule("2026-12-30T20:00:00Z",{...across,status_tomorrow:"emergency_shutdowns"}),/whose schedule does not apply/);
     // Just after midnight "today" may still be yesterday, so its status proves nothing.
     const slotEnd = "2026-12-31T00:00:00+02:00";
@@ -749,44 +753,41 @@ assert.equal(manifest.content_in_root,true);
         assert.match(shown,/Waiting for the schedule to move to the new day/);
         assert.doesNotMatch(shown,/\d:\d\d|Battery/);
       }
-      assert.match(await schedule("2026-12-30T22:30:00Z",late,{slotEnd:"2026-12-31T02:00:00+02:00"}),/Power due back\s+02:00 · 1 h 30 min/);
+      assert.match(await schedule("2026-12-30T22:30:00Z",late,{slotEnd:"2026-12-31T02:00:00+02:00"}),/Power planned back at\s+02:00\s+in 1 h 30 min/);
     }
-    assert.match(await schedule("2026-12-30T22:05:00Z",across,{slotEnd}),/Power due back\s+02:00 · 1 h 55 min/);
+    assert.match(await schedule("2026-12-30T22:05:00Z",across,{slotEnd}),/Power planned back at\s+02:00\s+in 1 h 55 min/);
     // Until the days move on, "tomorrow" may be the day that has just begun.
     const whole = {next_connectivity:"2026-12-31T22:00:00+00:00"};
-    assert.match(await schedule("2026-12-30T22:05:00Z",whole),/Power off at least until\s+Jan 1, 00:00/);
-    assert.match(await schedule("2026-12-30T23:10:00Z",whole,{slotEnd}),/Power off at least until\s+Jan 1, 00:00/);
-    assert.match(await schedule("2026-12-30T22:30:00Z",whole,{slotEnd:"2027-01-01T00:00:00+02:00"}),/Power due back\s+Jan 1, 00:00/);
+    assert.match(await schedule("2026-12-30T22:05:00Z",whole),/Power planned off at least until\s+Jan 1, 00:00/);
+    assert.match(await schedule("2026-12-30T23:10:00Z",whole,{slotEnd}),/Power planned off at least until\s+Jan 1, 00:00/);
+    assert.match(await schedule("2026-12-30T22:30:00Z",whole,{slotEnd:"2027-01-01T00:00:00+02:00"}),/Power planned back at\s+Jan 1, 00:00/);
     // The day after tomorrow is never published.
     assert.match(await schedule("2026-12-30T20:00:00Z",whole,{slotEnd}),
-      /Power off at least until\s+Jan 1, 00:00 · 26 h 00 min\s+Battery falls about 19 h 00 min short[\s\S]+No schedule applies after that yet/);
+      /Power planned off at least until\s+Jan 1, 00:00\s+in 26 h 00 min\s+Battery falls about 19 h 00 min short[\s\S]+No schedule applies after that yet/);
 
     // With the grid on, compare the charge now with the whole next outage.
     const ahead = async (at,sensors = {},{values = {},...rest} = {}) => {
       const shown = await schedule(at,{...next,...sensors},{values:{grid:"on",power:0,...values},...rest});
-      const [title,...lines] = shown.split(/\s*\n\s*/);
-      assert.equal(title,"Outage schedule");
-      return lines.join(" | ");
+      // A message keeps the title. Times have their own label instead.
+      return shown.split(/\s*\n\s*/).join(" | ").replace(/^Outage schedule \| /,"");
     };
-    const uses = " | Uses the charge now. Later charging or discharging is not counted.";
-    const planned = uses + " | Planned time, not a guarantee.";
-    const evening = "Next planned outage | 16:00 | Planned end | 20:00 | Length | 4 h 00 min";
-    assert.equal(await ahead(noon),evening + " | The charge now should last that long, with about 40% left." + planned);
+    const evening = "Next planned outage | 16:00 – 20:00 | 4 h 00 min";
+    assert.equal(await ahead(noon),evening + " | The charge now should last, about 40% left");
     assert.equal(await ahead(noon,{status_tomorrow:null}),
-      evening + " | The charge now should last that long, with about 40% left." + planned);
-    assert.match(await ahead(noon,{},{zone:"America/New_York"}),/^Next planned outage \| 09:00 \| Planned end \| 13:00 \| Length \| 4 h 00 min/);
-    assert.equal(await ahead(noon,{},{values:{soc:54}}),evening + " | The charge now should last that long, with about 14% left." +
-      " | Little margin. It would fall short at +20% load." + planned);
-    assert.equal(await ahead(noon,{},{values:{soc:35}}),evening + " | The charge now falls about 1 h 30 min short." +
-      " | Keep the average load under 620 W, at least 380 W less." + planned);
-    assert.match(await ahead(noon,{},{values:{soc:35,load:620}}),/should last that long, with about 10% left/);
-    assert.equal(await ahead(noon,{},{values:{soc:11}}),evening + " | The charge now falls about 3 h 54 min short." +
-      " | Reducing the load alone is not enough." + planned);
-    assert.equal(await ahead(noon,{},{values:{load:0}}),evening + " | Planned time, not a guarantee.");
+      evening + " | The charge now should last, about 40% left");
+    assert.match(await ahead(noon,{},{zone:"America/New_York"}),/^Next planned outage \| 09:00 – 13:00 \| 4 h 00 min/);
+    assert.equal(await ahead(noon,{},{values:{soc:54}}),evening + " | The charge now should last, about 14% left" +
+      " | Little margin. It would fall short at +20% load.");
+    assert.equal(await ahead(noon,{},{values:{soc:35}}),evening + " | The charge now falls about 1 h 30 min short" +
+      " | Keep the average load under 620 W, at least 380 W less.");
+    assert.match(await ahead(noon,{},{values:{soc:35,load:620}}),/should last, about 10% left/);
+    assert.equal(await ahead(noon,{},{values:{soc:11}}),evening + " | The charge now falls about 3 h 54 min short" +
+      " | Reducing the load alone is not enough.");
+    assert.equal(await ahead(noon,{},{values:{load:0}}),evening);
 
     // The outage should have begun. Both a delayed and a current sensor count.
-    const begun = "An outage is planned now, but the grid is still on. | Planned end | 20:00 | Time left | 3 h 55 min" +
-      " | The charge now should last that long, with about 40% left." + planned;
+    const begun = "Outage planned now, but the grid is on | Until 20:00 | 3 h 55 min left" +
+      " | The charge now should last, about 40% left";
     assert.equal(await ahead("2026-12-30T14:05:00Z",{status_tomorrow:"waiting_for_schedule"},{slotEnd:"2026-12-30T16:00:00+02:00"}),begun);
     assert.equal(await ahead("2026-12-30T14:05:00Z",{electricity:"outage",next_planned_outage:"2026-12-31T06:00:00+00:00"}),begun);
     assert.equal(await ahead("2026-12-30T14:05:00Z",{electricity:"outage",next_planned_outage:"unknown"}),begun);
@@ -800,7 +801,7 @@ assert.equal(manifest.content_in_root,true);
     assert.equal(await ahead(noon,{status_today:"no_outages"}),waiting);
     // Just after midnight in Kyiv the statuses can still describe yesterday and today.
     const night = {next_planned_outage:"2026-12-31T02:00:00+00:00",next_connectivity:"2026-12-31T06:00:00+00:00"};
-    const morning = /^Next planned outage \| 04:00 \| Planned end \| 08:00 \| Length \| 4 h 00 min \| The charge/;
+    const morning = /^Next planned outage \| 04:00 – 08:00 \| 4 h 00 min \| The charge/;
     const turning = "Waiting for the schedule to move to the new day.", fresh = "2026-12-31T04:00:00+02:00";
     for (const status of ["waiting_for_schedule","emergency_shutdowns","no_outages","unknown",null]) {
       const unsure = {...night,status_tomorrow:status};
@@ -817,8 +818,8 @@ assert.equal(manifest.content_in_root,true);
     }
     // "Tomorrow" may be the day that has just begun, so nothing is known after it.
     const wholeDay = {...night,next_connectivity:"2026-12-31T22:00:00+00:00"};
-    assert.match(await ahead("2026-12-30T22:05:00Z",wholeDay,{slotEnd:fresh}),/Planned until at least \| Jan 1, 00:00 \| Length \| At least 20 h 00 min/);
-    assert.match(await ahead("2026-12-30T22:30:00Z",wholeDay,{slotEnd:fresh}),/Planned end \| Jan 1, 00:00 \| Length \| 20 h 00 min/);
+    assert.match(await ahead("2026-12-30T22:05:00Z",wholeDay,{slotEnd:fresh}),/ – at least Jan 1, 00:00 \| at least 20 h 00 min/);
+    assert.match(await ahead("2026-12-30T22:30:00Z",wholeDay,{slotEnd:fresh}),/ – Jan 1, 00:00 \| 20 h 00 min/);
 
     // No outage in sight. The integration looks only 24 hours ahead.
     const none = {next_planned_outage:"unknown",next_connectivity:"unknown"};
@@ -832,8 +833,8 @@ assert.equal(manifest.content_in_root,true);
         assert.equal(await ahead(noon,{...times,status_tomorrow:status}),"No more outages are planned today. " + message);
     assert.equal(await ahead(noon,{...night,status_tomorrow:"no_outages"}),waiting);
     assert.equal(await ahead(noon,{...night,status_today:"no_outages"}),
-      "Next planned outage | Dec 31, 04:00 | Planned end | Dec 31, 08:00 | Length | 4 h 00 min" +
-      " | The charge now should last that long, with about 40% left." + planned);
+      "Next planned outage | Dec 31, 04:00 – 08:00 | 4 h 00 min" +
+      " | The charge now should last, about 40% left");
 
     // Never show a time when the schedule or its sensors cannot be used.
     const missing = "Schedule unavailable. Check the Yasno Outages sensors.";
@@ -850,28 +851,27 @@ assert.equal(manifest.content_in_root,true);
     const late = {next_connectivity:"2026-12-30T22:00:00+00:00"};
     for (const status of ["waiting_for_schedule","emergency_shutdowns",null])
       assert.equal(await ahead(noon,{...late,status_tomorrow:status}),
-        "Next planned outage | 16:00 | Planned until at least | Dec 31, 00:00 | Length | At least 8 h 00 min" +
-        " | The charge now falls about 1 h 00 min short. | Keep the average load under 870 W, at least 130 W less." +
-        uses + " | No schedule applies after that yet.");
+        "Next planned outage | 16:00 – at least Dec 31, 00:00 | at least 8 h 00 min" +
+        " | The charge now falls about 1 h 00 min short | Keep the average load under 870 W, at least 130 W less. | No schedule applies after that yet.");
     if (process.env.NEXT_PNG) await host.screenshot({path:process.env.NEXT_PNG});
     for (const status of ["schedule_applies","no_outages"])
-      assert.match(await ahead(noon,{...late,status_tomorrow:status}),/Planned end \| Dec 31, 00:00 \| Length \| 8 h 00 min/);
+      assert.match(await ahead(noon,{...late,status_tomorrow:status}),/ – Dec 31, 00:00 \| 8 h 00 min/);
     assert.match(await ahead("2026-12-30T20:00:00Z",{...late,status_tomorrow:null}),
-      /still on\. \| Planned until at least \| Dec 31, 00:00 \| Time left \| At least 2 h 00 min/);
-    assert.match(await ahead(noon,across),/Planned end \| Dec 31, 02:00 \| Length \| 10 h 00 min/);
+      /grid is on \| Until at least Dec 31, 00:00 \| at least 2 h 00 min left/);
+    assert.match(await ahead(noon,across),/ – Dec 31, 02:00 \| 10 h 00 min/);
     assert.equal(await ahead(noon,{...across,status_tomorrow:"emergency_shutdowns"}),
       "The outage continues into a day whose schedule does not apply.");
     // The day after tomorrow is never published.
     assert.match(await ahead("2026-12-30T21:00:00Z",{next_planned_outage:"2026-12-31T20:00:00+00:00",
       next_connectivity:"2026-12-31T22:00:00+00:00"}),
-      /^Next planned outage \| Dec 31, 22:00 \| Planned until at least \| Jan 1, 00:00 \| Length \| At least 2 h 00 min/);
+      /^Next planned outage \| Dec 31, 22:00 – at least Jan 1, 00:00 \| at least 2 h 00 min/);
 
     // Clock changes in Kyiv: 00:00 to 06:00 lasts 5 hours in March and 7 in October.
     for (const [at,start,end,times] of [
-      ["2026-03-28T20:00:00Z","2026-03-28T22:00:00Z","2026-03-29T03:00:00Z",/Mar 29, 00:00 \| Planned end \| Mar 29, 06:00 \| Length \| 5 h 00 min .+ 30% left/],
-      ["2026-10-24T18:00:00Z","2026-10-24T21:00:00Z","2026-10-25T04:00:00Z",/Oct 25, 00:00 \| Planned end \| Oct 25, 06:00 \| Length \| 7 h 00 min .+ 10% left/],
+      ["2026-03-28T20:00:00Z","2026-03-28T22:00:00Z","2026-03-29T03:00:00Z",/Mar 29, 00:00 – 06:00 \| 5 h 00 min .+ 30% left/],
+      ["2026-10-24T18:00:00Z","2026-10-24T21:00:00Z","2026-10-25T04:00:00Z",/Oct 25, 00:00 – 06:00 \| 7 h 00 min .+ 10% left/],
       // The same 25-hour day still has only one status.
-      ["2026-10-24T21:30:00Z","2026-10-25T21:00:00Z","2026-10-25T22:00:00Z",/outage \| 23:00 \| Planned end \| Oct 26, 00:00 \| Length \| 1 h 00 min/]])
+      ["2026-10-24T21:30:00Z","2026-10-25T21:00:00Z","2026-10-25T22:00:00Z",/outage \| 23:00 – Oct 26, 00:00 \| 1 h 00 min/]])
       assert.match(await ahead(at,{next_planned_outage:start,next_connectivity:end}),times);
 
     // Check the longest texts at narrow widths.

@@ -119,6 +119,7 @@ const type = "ha-grid-outages";
     });
     // The current outage counts from the live state before the list is reloaded.
     assert.match(await face.innerText(),/^Grid Outages\s+Grid off\s+Current outage\s+<1 min\s+Since Dec 29, 14:05\s+Last 7 days/);
+    assert.equal(await face.locator("header .chip").getAttribute("class"),"chip off");
     assert.equal(await queries(),1);
     await page.evaluate(() => { clock += 10000; });
     assert.equal(await page.evaluate(() => fire(10000)),2);
@@ -145,6 +146,7 @@ const type = "ha-grid-outages";
       card.hass = ha;
     });
     assert.match(await face.innerText(),/Grid unknown[\s\S]*Longest in 7 days/);
+    assert.equal(await face.locator("header .chip").getAttribute("class"),"chip");
     assert.equal(await page.evaluate(() => fire(10000) + fire(60000)),0);
     assert.equal(await queries(),3);
 
@@ -270,6 +272,22 @@ const type = "ha-grid-outages";
         });
       }));
     }
+    // A wide card puts the chart and the longest outages side by side.
+    const sides = () => host.evaluate(el => [...el.shadowRoot.querySelectorAll(".wide > div")].map(side => {
+      const {left,top,right,bottom} = side.getBoundingClientRect();
+      return {left,top,right,bottom};
+    }));
+    const [above,below] = await sides();
+    assert(below.top >= above.bottom && below.left === above.left);
+    await page.setViewportSize({width:1000,height:900});
+    const [left,right] = await sides();
+    assert(right.left > left.right && right.top === left.top);
+    if (process.env.OUTAGE_WIDE_PNG) await host.screenshot({path:process.env.OUTAGE_WIDE_PNG});
+    await page.setViewportSize({width:360,height:900});
+    // A finger needs about 40 px, whatever the visible size.
+    const small = await host.evaluate(el => [...el.shadowRoot.querySelectorAll("button,summary")].filter(item => item.checkVisibility() && !item.closest(".day"))
+      .map(item => [item.textContent,item.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(item,"::after").top)]).filter(([,height]) => height < 40));
+    assert.deepEqual(small,[]);
     // An exact length replaces the estimate of the same outage. Statistics are reused.
     await page.evaluate(() => {
       gridRows = [[-10080,"on"],[-600,"off"],[-180,"on"]];
@@ -278,7 +296,7 @@ const type = "ha-grid-outages";
       card.setConfig(config);
     });
     await records.getByText(/Longest on record/).waitFor();
-    assert.match(await records.innerText(),/Longest in 30 days · Dec 29\s+7 h 00 min/);
+    assert.match(await records.innerText(),/Longest in 7 and 30 days · Dec 29\s+7 h 00 min/);
     assert.equal(await page.evaluate(() => calls.length),1);
     // Less than 30 days of statistics, then none.
     await page.evaluate(() => {
@@ -303,8 +321,8 @@ const type = "ha-grid-outages";
       fire(15 * 60000);
     });
     await records.getByText("Records since Nov 1, 2025").waitFor();
-    assert.match(await records.innerText(),/Longest in 30 days · Dec 29\s+7 h 00 min\s+Longest on record · Nov 1, 2025\s+about 10 h 00 min/);
-    assert.match(await records.innerText(),/Longest in 7 days · Dec 29\s+7 h 00 min/);
+    assert.match(await records.innerText(),/Longest in 7 and 30 days · Dec 29\s+7 h 00 min\s+Longest on record · Nov 1, 2025\s+about 10 h 00 min/);
+    assert.match(await records.innerText(),/Longest in 7 and 30 days · Dec 29\s+7 h 00 min/);
     await page.evaluate(() => { delete config.grid_frequency; });
 
     // The battery sensor is optional.

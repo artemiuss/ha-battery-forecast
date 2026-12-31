@@ -20,18 +20,18 @@ In YAML, set `outage_schedule` to that sensor. The card finds the other schedule
 
 ### While the grid is off
 
-- **Power due back** is the end of the planned outage in the Home Assistant time zone.
+- **Power planned back at** is the end of the planned outage in the Home Assistant time zone.
 - If the battery should last, the card shows the charge expected at that time. **Little margin** means it would fall short at 20% higher load.
 - If it falls short, the card shows by how much and the average load that would reach the scheduled time. **Reducing the load alone is not enough** means that even a very small load would not.
-- **Power off at least until** means the outage reaches midnight and no schedule applies to the day after yet.
+- **Power planned off at least until** means the outage reaches midnight and no schedule applies to the day after yet.
 
 ### While the grid is on
 
-- **Next planned outage**, **Planned end** and **Length** describe the next outage in the schedule.
+- **Next planned outage** shows its start, end and length.
 - The card compares the whole length with the charge now. It does not predict charging or discharging before the outage, so check again shortly before it starts.
 - If the charge falls short, the card shows by how much and the average load that would last.
-- **Planned until at least** means the outage reaches midnight and no schedule applies to the day after yet. The outage may be longer than shown.
-- **An outage is planned now, but the grid is still on** means the planned start has passed. The card then compares the charge with the time left.
+- **At least** means the outage reaches midnight and no schedule applies to the day after yet. The outage may be longer than shown.
+- **Outage planned now, but the grid is on** means the planned start has passed. The card then compares the charge with the time left.
 
 Both comparisons use the same load, capacity, losses and reserve as the backup time above the panel.
 
