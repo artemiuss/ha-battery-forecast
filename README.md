@@ -18,7 +18,7 @@ The chart shows the charge now, halfway through the estimated runtime and at the
 
 ### How much does the load matter?
 
-The two rows under the runtime estimate show how long the same battery would last with **20% more** or **20% less** demand. For example, 720 W becomes 864 W or 576 W. Both scenarios use the selected load window, reserve, losses and 50 W minimum draw. They show sensitivity to a fixed change in consumption. Actual runtime can fall outside this range.
+Open **Details** on the card to see two rows that show how long the same battery would last with **20% more** or **20% less** demand. For example, 720 W becomes 864 W or 576 W. Both scenarios use the selected load window, reserve, losses and 50 W minimum draw. They show sensitivity to a fixed change in consumption. Actual runtime can fall outside this range.
 
 ### Checking accuracy
 
@@ -26,7 +26,7 @@ The two rows under the runtime estimate show how long the same battery would las
 
 During an outage the card predicts battery charge **15 minutes, 1 hour, 3 hours and 6 hours ahead**. It starts each check only if the current estimate reaches that horizon above or at reserve. Each prediction stays fixed as load changes. The first observation within a minute after the deadline supplies the result.
 
-The card reports mean absolute error in percentage points (pp). A forecast of 78% and an observed 77% give an error of 1 pp. Each horizon has its own count and uses its latest 96 completed checks, with no overlap within that horizon. Consider the count when interpreting long forecasts. This measures error in remaining charge. It cannot tell you the exact time of shutdown.
+Under **Details** the card shows how far its forecasts are usually off. This is the mean absolute error in percentage points of charge. A forecast of 78% and an observed 77% give an error of 1%. Each horizon has its own count and uses its latest 96 completed checks, with no overlap within that horizon. Consider the count when interpreting long forecasts. This measures error in remaining charge. It cannot tell you the exact time of shutdown.
 
 Keep the card open and connected during discharge, or use the [optional recorder](#record-forecast-accuracy-with-the-dashboard-closed). Grid restoration, charging, nonpositive discharge power, invalid readings, rising charge, a reserve change or an observation gap over 90 seconds interrupt a check. Reloading the card discards unfinished checks. The checks require no extra Recorder queries.
 
