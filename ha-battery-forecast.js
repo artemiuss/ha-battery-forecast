@@ -42,6 +42,7 @@
     details{margin:12px 0}summary{cursor:pointer;margin-bottom:10px}
     .more{border-top:1px solid var(--divider-color,#e4edf1);margin:14px 0 0;padding-top:12px}
     .more summary{color:var(--primary-color,#087b79);font-weight:600;margin:0}
+    .more[open] summary{margin-bottom:8px}
     .outages{border-top:1px solid var(--divider-color,#e4edf1);margin:14px 0 0;padding-top:12px;overflow-wrap:anywhere}
     .outages summary{color:var(--primary-color,#087b79);font-weight:600;margin:0}
     .outages .line{margin:4px 0;font-size:14px}
