@@ -49,6 +49,17 @@
     .outages button{font-size:13px;padding:5px 9px}
     .outages.always{border-top:0;margin:0;padding-top:0}
     .period{border-top:1px solid var(--divider-color,#e4edf1);padding-top:5px}
+    .days{display:grid;grid-template-columns:auto 1fr auto;gap:7px 10px;align-items:center;margin:14px 0 4px;font-size:13px}
+    .days>span{color:var(--secondary-text-color,#536e80);white-space:nowrap;font-variant-numeric:tabular-nums}
+    .days>span:nth-child(3n){text-align:right}
+    .day{position:relative;height:16px}
+    .day>*{position:absolute;top:0;bottom:0;border-radius:3px}
+    .day .seen{background:var(--divider-color,#e4edf1)}
+    .day .gap{background:repeating-linear-gradient(45deg,var(--secondary-text-color,#536e80) 0 1px,var(--card-background-color,#fff) 1px 5px)}
+    .outages .day button{min-width:3px;padding:0;border:0;background:var(--error-color,#ad3021)}
+    .outages .day button::after{content:"";position:absolute;inset:-4px -2px}
+    .outages .day button[aria-pressed=true]{outline:2px solid var(--primary-text-color,#193549);outline-offset:1px;z-index:1}
+    .hours{display:flex;justify-content:space-between;font-size:12px;color:var(--secondary-text-color,#536e80)}
     .restoration{margin-top:10px;padding:10px;border-radius:9px;background:var(--secondary-background-color,#eff6f8)}
     .restoration:empty{display:none}
     .restoration b,.schedule b{font-size:14px;text-align:right;white-space:normal}
@@ -447,7 +458,7 @@
       }
       return events.sort((a,b) => a.time-b.time);
     }
-    const spans = [];
+    const spans = [], gaps = [];
     const {steady,bridged} = bridge(changes(c.grid));
     let grid, partial, from = start, covered = 0;
     for (const {time,state,ongoing = false} of [...steady, {time:end,ongoing:true}]) {
@@ -458,6 +469,7 @@
       const until = Math.max(start,time);
       const elapsed = until - from;
       if (grid === "on" || grid === "off") covered += elapsed;
+      else if (elapsed > 0) gaps.push({from,until});
       if (grid === "off" && elapsed > 0) {
         const lost = bridged.filter(b => b.time >= from && b.time < until).reduce((ms,b) => ms + b.elapsed,0);
         spans.push({from,until,elapsed,partial,ongoing,lost,interrupted:state !== "on" && !ongoing});
@@ -467,6 +479,7 @@
       from = until;
     }
     if (!covered) return null;
+    if (from < end) gaps.push({from,until:end});
     const charge = changes(c.soc);
     let index = 0, soc = null, nearest = null, missing = null;
     function readUntil(time) {
@@ -494,7 +507,7 @@
       const gap = readUntil(span.until), after = near(span.until);
       if (!gap && before !== null && after !== null) span.charge = {before,after};
     }
-    return {spans,incomplete:covered < end - start};
+    return {spans,gaps,start,incomplete:covered < end - start};
   }
 
   const outageCache = new WeakMap();
@@ -583,7 +596,7 @@
       panel.open = true;
       panel.prepend(live);
     }
-    const view = {least:c[shortest.key] ?? shortest.initial,charge:Boolean(c.soc),all:false,older:false};
+    const view = {least:c[shortest.key] ?? shortest.initial,charge:Boolean(c.soc),all:false,list:false,picked:null};
     card.outages = {connection,key,panel,zone,box,refresh,current:live};
     async function refresh() {
       if (card.outages?.panel !== panel) return;
@@ -611,11 +624,15 @@
       if (card.outages?.panel !== panel || !panel.open) return;
       if (entry !== cache.get(key)) return refresh(); // Another card loaded a newer snapshot.
       const draw = () => {
-        view.older = content.querySelector("details")?.open ?? view.older;
+        view.list = content.querySelector("details")?.open ?? view.list;
         content.replaceChildren(outageView(stats,entry.end,zone,view,() => {
           view.all = !view.all;
           draw();
-          content.querySelector("button").focus();
+          content.querySelector(".line button").focus();
+        },from => {
+          view.picked = view.picked === from ? null : from;
+          draw();
+          content.querySelector(`.day button[data-from="${from}"]`).focus();
         }));
       };
       draw();
@@ -662,9 +679,65 @@
     return node("small","Includes " + (lost < 60000 ? "<1 min" : duration(lost / 60000)) + " without a grid reading");
   }
 
+  // Local midnights around the time span. A day has 23 or 25 hours when the clocks change.
+  function localDays(start, end, zone) {
+    const format = new Intl.DateTimeFormat("en-US",{timeZone:zone,day:"numeric",hour:"numeric",minute:"numeric",
+      second:"numeric",hourCycle:"h23"});
+    const midnight = ms => {
+      const read = at => Object.fromEntries(format.formatToParts(at).map(p => [p.type,+p.value]));
+      const now = read(ms), guess = Math.floor(ms / 1000) * 1000 - (now.hour * 3600 + now.minute * 60 + now.second) * 1000;
+      return [0,-3600000,3600000].map(shift => guess + shift).find(at => {
+        const {day,hour,minute} = read(at);
+        return day === now.day && !hour && !minute;
+      }) ?? guess;
+    };
+    const days = [];
+    for (let from = midnight(start); from < end;) {
+      const until = midnight(from + 30 * 3600000);
+      days.push({from,until});
+      from = until;
+    }
+    return days;
+  }
+
+  // One row per day. Newest first, like the list.
+  function dayChart(stats, spans, end, zone, picked, pick, describe) {
+    const name = new Intl.DateTimeFormat("en-US",{timeZone:zone,weekday:"short",day:"numeric"});
+    const chart = group("days");
+    for (const {from,until} of localDays(stats.start,end,zone).reverse()) {
+      const track = group("day");
+      const place = (el,part) => {
+        const left = Math.max(from,part.from), right = Math.min(until,part.until);
+        if (left >= right) return 0;
+        el.style.left = 100 * (left - from) / (until - from) + "%";
+        el.style.width = 100 * (right - left) / (until - from) + "%";
+        track.append(el);
+        return right - left;
+      };
+      const seen = place(node("i",null,"seen"),{from:stats.start,until:end});
+      const lost = stats.gaps.reduce((ms,part) => ms + place(node("i",null,"gap"),part),0);
+      let off = 0;
+      for (const span of spans) {
+        if (span.from >= until || span.until <= from) continue;
+        const mark = button("",() => pick(span.from));
+        mark.title = describe(span);
+        mark.setAttribute("aria-label",describe(span));
+        mark.setAttribute("aria-pressed",String(picked === span.from));
+        mark.dataset.from = span.from;
+        off += place(mark,span);
+      }
+      const hours = off / 3600000;
+      const parts = Object.fromEntries(name.formatToParts(from).map(p => [p.type,p.value]));
+      chart.append(node("span",parts.weekday + " " + parts.day),track,node("span",lost >= seen ? "No data" :
+        !off ? "0 h" : hours < 0.1 ? "<0.1 h" : hours.toFixed(1) + " h"));
+    }
+    chart.append(node("span"),group("hours",...["0","6","12","18","24"].map(h => node("span",h))),node("span"));
+    return chart;
+  }
+
   // Filter here, not in the shared snapshot. Cards can use different limits and
   // the restoration estimate needs every recorded outage.
-  function outageView(stats, end, zone, view, toggle) {
+  function outageView(stats, end, zone, view, toggle, pick) {
     if (!stats) return node("small","Grid history unavailable. Check Recorder for the grid sensor.");
     // An ongoing outage may still grow, so always show it.
     const {least} = view;
@@ -674,8 +747,6 @@
     const sum = list => list.reduce((a,b) => a + b,0);
     const total = sum(spans.map(s => s.elapsed));
     const longest = spans.reduce((a,b) => a && a.elapsed >= b.elapsed ? a : b,null);
-    const changes = spans.filter(s => s.charge).map(s => s.charge.after - s.charge.before);
-    const net = sum(changes), measured = changes.length;
     const options = {timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"};
     const date = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric"});
     const clock = new Intl.DateTimeFormat("en-US",options);
@@ -708,28 +779,11 @@
         "No timed outages in recorded grid history."),...recordRows(),note);
       return result;
     }
-    result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)),
-      metric("Longest in 7 days · " + day(longest.from),elapsed(longest.elapsed)));
-    result.append(...recordRows());
-    if (view.charge) result.append(
-      metric("Net charge change" + (measured && measured < spans.length ? " (" + measured + "/" + spans.length + ")" : ""),
-        measured ? delta(net) : "Unknown"));
-    result.append(note);
-    if (view.charge) result.append(
-      node("small","Grid-off time alone cannot confirm how long the battery powered the house."));
-    let list = result;
-    for (let i = 0; i < spans.length; i++) {
-      if (i === 5) {
-        list = node("details");
-        list.open = view.older;
-        const older = spans.length - i;
-        list.append(node("summary",older + (older === 1 ? " older period" : " older periods")));
-        result.append(list);
-      }
-      const {from,until,elapsed:ms,partial,ongoing,interrupted,charge,lost} = spans[spans.length-1-i];
-      const range = timestamp(from) + " – " + (ongoing ? "ongoing" :
-        date.format(from) === date.format(until) ? clock.format(until) : timestamp(until));
-      const row = group("period",metric(range,elapsed(ms)));
+    result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)));
+    const rangeOf = ({from,until,ongoing}) => timestamp(from) + " – " + (ongoing ? "ongoing" :
+      date.format(from) === date.format(until) ? clock.format(until) : timestamp(until));
+    const describe = ({from,until,elapsed:ms,partial,ongoing,interrupted,charge,lost}) => {
+      const row = group("period",metric(rangeOf({from,until,ongoing}),elapsed(ms)));
       if (partial || interrupted) row.append(node("small",[
         partial && "Real start unknown, no grid reading before",
         interrupted && "Real end unknown, grid reading lost"
@@ -737,8 +791,17 @@
       if (lost) row.append(lostNote(lost));
       if (view.charge) row.append(node("small",charge ? "Charge " + charge.before + "% → " + charge.after +
         "% (" + delta(charge.after-charge.before) + ")" : "Charge change unknown"));
-      list.append(row);
-    }
+      return row;
+    };
+    const picked = spans.find(span => span.from === view.picked);
+    result.append(dayChart(stats,spans,end,zone,picked?.from,pick,span => rangeOf(span) + ", " + elapsed(span.elapsed)),
+      picked ? describe(picked) : node("small","Red: grid off. Choose an outage for details."));
+    if (stats.gaps.length) result.append(node("small","Hatched: no grid reading."));
+    result.append(metric("Longest in 7 days · " + day(longest.from),elapsed(longest.elapsed)),...recordRows(),note);
+    const list = node("details");
+    list.open = view.list;
+    list.append(node("summary","List of outages"),...spans.map(describe).reverse());
+    result.append(list);
     return result;
   }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.18.0
+
+- Show the outages of the last seven days as a chart with one row for each day. Choose an outage to see its times and charge change.
+- Mark time without a grid reading in the chart instead of leaving it out.
+- Keep the exact list, folded away. Remove the net charge change and the general note about battery time.
+
+[Compare with v0.17.2](https://github.com/artemiuss/ha-battery-forecast/compare/v0.17.2...v0.18.0)
+
 ## v0.17.2
 
 - Fix the battery shortfall notification stopping after about three hours of an outage. It checked about 50 times a minute instead of once and reached Home Assistant's limit for repeats. If you use the notification, import the blueprint again and reload automations.

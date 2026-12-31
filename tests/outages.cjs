@@ -65,6 +65,11 @@ const type = "ha-grid-outages";
       };
     },type);
     const queries = () => page.evaluate(() => queries.length);
+    const listed = async place => {
+      const list = place.locator("details");
+      if (!await list.evaluate(el => el.open)) await list.locator("summary").click();
+      return place.innerText();
+    };
 
     // Available in the card picker, with sensors suggested.
     assert.deepEqual(await page.evaluate(() => window.customCards.map(c => c.type)),["ha-battery-forecast",type]);
@@ -79,7 +84,7 @@ const type = "ha-grid-outages";
     await records.getByText("Longest in 7 days").waitFor();
     const full = await face.innerText();
     assert.match(full,/^Grid Outages\s+Grid on\s+Last 7 days\s+As of Dec 29, 14:00/);
-    assert.match(full,/Grid off · 3 periods\s+5 h 15 min\s+Longest in 7 days · Dec 27\s+3 h 00 min\s+Net charge change\s+-26 pp/);
+    assert.match(full,/Grid off · 3 periods\s+5 h 15 min\s[\s\S]*\sLongest in 7 days · Dec 27\s+3 h 00 min/);
     assert.match(full,/1 period shorter than 10 min not counted\s+Show/);
     assert.doesNotMatch(full,/Reserve|backup|Time to full/i);
     assert.equal(await queries(),1);
@@ -117,8 +122,9 @@ const type = "ha-grid-outages";
     assert.equal(await queries(),1);
     await page.evaluate(() => { clock += 10000; });
     assert.equal(await page.evaluate(() => fire(10000)),2);
-    await records.getByText(/ongoing/).waitFor();
-    await page.locator(type).nth(1).getByText(/ongoing/).waitFor();
+    await records.getByText(/ongoing/).waitFor({state:"attached"});
+    await page.locator(type).nth(1).getByText(/ongoing/).waitFor({state:"attached"});
+    await listed(records);
     assert.equal(await queries(),2);
     assert.match(await records.locator(".period").first().innerText(),/Dec 29, 14:05 – ongoing\s+<1 min/);
     // Another change soon after waits until a minute has passed since the last request.
@@ -155,14 +161,14 @@ const type = "ha-grid-outages";
         ha.connection = {};
         card.hass = ha;
       },[rows,changed]);
-      await records.locator(".period").first().waitFor();
+      await records.locator(".period").first().waitFor({state:"attached"});
       return current.innerText();
     };
     const split = [[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-618,"off"]];
     assert.match(await ongoing(split,-618),/Current outage\s+13 h 20 min\s+Since Dec 29, 00:46\s+Includes 0 h 02 min without a grid reading/);
     // The list has the same single period. Its charge survives the same short loss.
-    const joined = await records.innerText();
-    assert.match(joined,/Grid off · 1 period\s+13 h 20 min\s+Longest in 7 days · Dec 29\s+13 h 20 min/);
+    const joined = await listed(records);
+    assert.match(joined,/Grid off · 1 period\s+13 h 20 min\s[\s\S]*\sLongest in 7 days · Dec 29\s+13 h 20 min/);
     assert.match(joined,/Dec 29, 00:46 – ongoing\s+13 h 20 min\s+Includes 0 h 02 min without a grid reading/);
     assert.doesNotMatch(joined,/unknown|Partial/);
     const loaded = await queries();
@@ -182,7 +188,7 @@ const type = "ha-grid-outages";
       },minutes);
       await ongoing([[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-620+minutes,"off"]],-620+minutes);
       assert.equal(await records.locator(".period").count(),periods);
-      const text = await records.innerText();
+      const text = await listed(records);
       if (periods === 1) assert.match(text,/Charge 90% → 60% \(-30 pp\)/);
       else assert.match(text,/Real end unknown, grid reading lost\s+Charge 90% → 90% \(0 pp\)/);
     }
@@ -193,12 +199,12 @@ const type = "ha-grid-outages";
     });
     await ongoing([[-11000,"on"],[-900,"unavailable"],[-895,"off"],[-700,"unavailable"],[-698,"unknown"],[-692,"on"],
       [-600,"unavailable"],[-595,"on"],[-60,"off"]],-60);
-    const edges = await records.innerText();
+    const edges = await listed(records);
     assert.match(edges,/3 h 20 min\s+Includes 0 h 05 min without a grid reading\s+Charge 95% → 94% \(-1 pp\)/);
     assert.doesNotMatch(edges,/unknown|Partial/);
     // The same start, but eleven minutes without a reading.
     await ongoing([[-11000,"on"],[-900,"unavailable"],[-889,"off"],[-700,"on"],[-60,"off"]],-60);
-    assert.match(await records.innerText(),/Partial[\s\S]*3 h 09 min\s+Real start unknown, no grid reading before/);
+    assert.match(await listed(records),/Partial[\s\S]*3 h 09 min\s+Real start unknown, no grid reading before/);
     // The same split outage, now over.
     await page.evaluate(() => {
       Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:new Date(clock).toISOString()});
@@ -206,7 +212,7 @@ const type = "ha-grid-outages";
     });
     assert.equal(await current.innerText(),"");
 
-    // Older periods stay open when the list reloads.
+    // The list stays open when it reloads.
     await page.evaluate(() => {
       second.remove();
       Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:iso(-60)});
@@ -214,7 +220,7 @@ const type = "ha-grid-outages";
       ha.connection = {};
       card.hass = ha;
     });
-    await records.getByText("1 older period").click();
+    await records.getByText("List of outages").click();
     assert.equal(await records.locator(".period:visible").count(),6);
     await page.evaluate(() => { clock += 15 * 60000; window.old = card.shadowRoot.querySelector(".summary"); fire(15 * 60000); });
     await page.waitForFunction(() => !old.isConnected);
@@ -310,6 +316,62 @@ const type = "ha-grid-outages";
     await records.getByText("Longest in 7 days").waitFor();
     assert.doesNotMatch(await face.innerText(),/charge|battery/i);
     assert.match(await page.evaluate(() => queries[0]),/filter_entity_id=binary_sensor\.inverter_grid&/);
+
+    // The day chart. An outage over midnight is split between two rows, but is one choice.
+    const draw = async (zone,now,rows) => {
+      await page.evaluate(([zone,now,rows]) => {
+        clock = Date.parse(now);
+        ha.config = {...ha.config,time_zone:zone};
+        ha.callApi = async () => [rows.map(([time,state]) => ({entity_id:config.grid,state,last_changed:time})),[]];
+        Object.assign(ha.states[config.grid],{state:rows.at(-1)[1],last_changed:rows.at(-1)[0]});
+        ha.connection = {};
+        card.setConfig({type:config.type,grid:config.grid});
+        card.hass = ha;
+      },[zone,now,rows]);
+      await records.locator(".days").waitFor();
+      const cells = await records.locator(".days > span").allTextContents();
+      return Array.from({length:cells.length / 2 - 1},(_,i) => cells.slice(2*i,2*i+2).join(" "));
+    };
+    assert.deepEqual(await draw("Europe/Kyiv","2026-12-29T12:00:00Z",[["2026-12-20T00:00:00Z","on"],
+      ["2026-12-24T20:00:00Z","off"],["2026-12-25T04:00:00Z","on"],["2026-12-26T22:00:00Z","unavailable"],
+      ["2026-12-27T22:00:00Z","on"],["2026-12-28T10:00:00Z","unavailable"],["2026-12-28T16:00:00Z","off"],
+      ["2026-12-28T18:00:00Z","on"]]),
+      ["Tue 29 0 h","Mon 28 2.0 h","Sun 27 No data","Sat 26 0 h","Fri 25 6.0 h","Thu 24 2.0 h","Wed 23 0 h","Tue 22 0 h"]);
+    assert.match(await records.innerText(),/Hatched: no grid reading/);
+    const boxes = await page.evaluate(() => [...card.shadowRoot.querySelectorAll(".day")].map(day => {
+      const all = day.getBoundingClientRect();
+      return [...day.children].map(el => {
+        const box = el.getBoundingClientRect(), at = x => Math.round(24 * (x - all.left) / all.width * 2) / 2;
+        return [el.className || "off",at(box.left),at(box.right)];
+      });
+    }));
+    assert.deepEqual(boxes[0],[["seen",0,14]]);
+    assert.deepEqual(boxes[1],[["seen",0,24],["gap",12,18],["off",18,20]]);
+    assert.deepEqual(boxes[4],[["seen",0,24],["off",0,6]]);
+    assert.deepEqual(boxes[5],[["seen",0,24],["off",22,24]]);
+    assert.deepEqual(boxes[7],[["seen",14,24]]);
+    const marks = records.locator(".day button");
+    assert.equal(await marks.first().getAttribute("aria-label"),"Dec 28, 18:00 – 20:00, 2 h 00 min");
+    await marks.nth(1).focus();
+    await page.keyboard.press("Enter");
+    const chosen = () => page.evaluate(() => [...card.shadowRoot.querySelectorAll(".day button")].map(b => b.ariaPressed));
+    assert.deepEqual(await chosen(),["false","true","true"]);
+    assert.match(await records.innerText(),/Dec 24, 22:00 – Dec 25, 06:00\s+8 h 00 min/);
+    assert.equal(await page.evaluate(() => card.shadowRoot.activeElement.ariaPressed),"true");
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await chosen(),["false","false","false"]);
+    assert.match(await records.innerText(),/Choose an outage for details/);
+    // Days with 25 and 23 hours fill the row, and the totals stay in real hours.
+    for (const [now,rows,row] of [
+      ["2026-10-27T12:00:00Z",[["2026-10-01T00:00:00Z","on"],["2026-10-24T21:00:00Z","off"],["2026-10-25T22:00:00Z","on"]],"Sun 25 25.0 h"],
+      ["2026-03-31T12:00:00Z",[["2026-03-01T00:00:00Z","on"],["2026-03-28T22:00:00Z","off"],["2026-03-29T21:00:00Z","on"]],"Sun 29 23.0 h"]
+    ]) {
+      const days = await draw("Europe/Kyiv",now,rows);
+      assert.equal(days.length,8);
+      assert(days.includes(row),days.join());
+      assert.equal(await marks.count(),1);
+      assert.equal(await marks.evaluate(el => el.style.width),"100%");
+    }
 
     // Wrong settings explain themselves. Failed history does too.
     const shown = async options => {

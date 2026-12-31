@@ -81,7 +81,7 @@ Delete `battery_forecast_recorder.yaml`, check the configuration and restart. No
 
 ## Grid outages over the last seven days
 
-Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The summary shows total time with the grid off, the longest observed period and the net change in battery charge. The newest five periods appear first. Expand the older periods to see the rest.
+Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The chart has one row for each day, with the time without the grid in red and the hours on the right. Choose an outage in the chart to see its exact times and the change in battery charge. Hatched time has no grid reading. Expand **List of outages** to see every period.
 
 ![Mobile outage history with three simulated grid interruptions](docs/outages.png)
 
