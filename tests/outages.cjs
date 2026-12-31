@@ -79,7 +79,7 @@ const type = "ha-grid-outages";
     await records.getByText("Longest observed").waitFor();
     const full = await face.innerText();
     assert.match(full,/^Grid Outages\s+Grid on\s+Last 7 days\s+As of Dec 29, 14:00/);
-    assert.match(full,/Grid off · 3 periods\s+5 h 15 min\s+Longest observed\s+3 h 00 min\s+Net charge change\s+-26 pp/);
+    assert.match(full,/Grid off · 3 periods\s+5 h 15 min\s+Longest observed · Dec 27\s+3 h 00 min\s+Net charge change\s+-26 pp/);
     assert.match(full,/1 period shorter than 10 min not counted\s+Show/);
     assert.doesNotMatch(full,/Reserve|backup|Time to full/i);
     assert.equal(await queries(),1);
@@ -162,7 +162,7 @@ const type = "ha-grid-outages";
     assert.match(await ongoing(split,-618),/Current outage\s+13 h 20 min\s+Since Dec 29, 00:46\s+Includes 0 h 02 min without a grid reading/);
     // The list has the same single period. Its charge survives the same short loss.
     const joined = await records.innerText();
-    assert.match(joined,/Grid off · 1 period\s+13 h 20 min\s+Longest observed\s+13 h 20 min/);
+    assert.match(joined,/Grid off · 1 period\s+13 h 20 min\s+Longest observed · Dec 29\s+13 h 20 min/);
     assert.match(joined,/Dec 29, 00:46 – ongoing\s+13 h 20 min\s+Includes 0 h 02 min without a grid reading/);
     assert.doesNotMatch(joined,/unknown|Partial/);
     const loaded = await queries();
@@ -235,7 +235,7 @@ const type = "ha-grid-outages";
     assert.equal(await page.evaluate(() => config.grid_frequency),"sensor.inverter_grid_frequency");
     await records.getByText(/Longest since/).waitFor();
     assert.match(await records.innerText(),
-      /Longest observed\s+3 h 00 min\s+Longest in 30 days · Dec 11\s+about 5 h 00 min\s+Longest since Oct 30 · Nov 3\s+about 21 h 15 min/);
+      /Longest observed · Dec 29\s+3 h 00 min\s+Longest in 30 days · Dec 11\s+about 5 h 00 min\s+Longest since Oct 30 · Nov 3\s+about 21 h 15 min/);
     assert.deepEqual(await page.evaluate(() => calls.map(c => [c.type,c.period,c.statistic_ids])),
       [["recorder/statistics_during_period","hour",["sensor.inverter_grid_frequency"]]]);
     for (const width of [320,360]) {
@@ -285,7 +285,7 @@ const type = "ha-grid-outages";
     });
     await records.getByText("Longest since Nov 1, 2025 · Nov 1, 2025").waitFor();
     assert.match(await records.innerText(),/Longest in 30 days · Dec 29\s+7 h 00 min\s+Longest since[^\n]+\s+about 10 h 00 min/);
-    assert.match(await records.innerText(),/Longest observed\s+7 h 00 min/);
+    assert.match(await records.innerText(),/Longest observed · Dec 29\s+7 h 00 min/);
     await page.evaluate(() => { delete config.grid_frequency; });
 
     // The battery sensor is optional.

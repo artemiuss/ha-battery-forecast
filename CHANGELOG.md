@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.17.1
+
+- Show the date of the longest outage of the last seven days, like the other longest outages.
+
+[Compare with v0.17.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.17.0...v0.17.1)
+
 ## v0.17.0
 
 - Keep an outage in one piece when the grid reading is lost for up to 10 minutes with the grid off before and after. The list, totals, longest outage, charge change and restoration estimate use the whole outage. The card notes how long the reading was missing.

@@ -656,7 +656,7 @@
     const short = stats.spans.length - long.length;
     const sum = list => list.reduce((a,b) => a + b,0);
     const total = sum(spans.map(s => s.elapsed));
-    const longest = Math.max(...spans.map(s => s.elapsed));
+    const longest = spans.reduce((a,b) => a && a.elapsed >= b.elapsed ? a : b,null);
     const changes = spans.filter(s => s.charge).map(s => s.charge.after - s.charge.before);
     const net = sum(changes), measured = changes.length;
     const options = {timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"};
@@ -669,13 +669,13 @@
     result.append(node("small","As of " + timestamp(end) + (zone ? " · " + zone : "")));
     if (stats.incomplete) result.append(node("small","Partial grid history · gaps excluded.","warn"));
     const metric = (label,value) => group("line",node("small",label),node("b",value));
+    const year = new Intl.DateTimeFormat("en-US",{timeZone:zone,year:"numeric"});
+    const day = ms => date.format(ms) + (year.format(ms) === year.format(end) ? "" : ", " + year.format(ms));
     function recordRows() {
       const {records} = view;
       if (records === undefined) return [];
       if (!records) return [node("small","No long-term statistics for the grid frequency sensor.","warn")];
       const month = end - 30 * 86400000;
-      const year = new Intl.DateTimeFormat("en-US",{timeZone:zone,year:"numeric"});
-      const day = ms => date.format(ms) + (year.format(ms) === year.format(end) ? "" : ", " + year.format(ms));
       return [[month,"Longest in 30 days"],[records.since,"Longest since " + day(records.since)]]
         .filter(([time],i) => i || records.since < month).map(([time,label]) => {
           const top = longestSince(time,records,stats.spans);
@@ -692,7 +692,7 @@
       return result;
     }
     result.append(metric("Grid off · " + spans.length + (spans.length === 1 ? " period" : " periods"),elapsed(total)),
-      metric("Longest observed",elapsed(longest)));
+      metric("Longest observed · " + day(longest.from),elapsed(longest.elapsed)));
     result.append(...recordRows());
     if (view.charge) result.append(
       metric("Net charge change" + (measured && measured < spans.length ? " (" + measured + "/" + spans.length + ")" : ""),

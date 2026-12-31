@@ -357,7 +357,7 @@ assert.equal(manifest.content_in_root,true);
     assert.deepEqual(await page.evaluate(() => queries),[["GET",
       "history/period/2026-12-22T19:00:00.000Z?filter_entity_id=binary_sensor.inverter_grid%2Csensor.inverter_battery&no_attributes&end_time=2026-12-29T19:00:00.000Z"]]);
     assert.match(await records.innerText(),/Dec 29, 14:00 · America\/New_York/);
-    assert.match(await records.innerText(),/Grid off · 3 periods\s+5 h 15 min\s+Longest observed\s+3 h 00 min/);
+    assert.match(await records.innerText(),/Grid off · 3 periods\s+5 h 15 min\s+Longest observed · Dec 27\s+3 h 00 min/);
     assert.match(await records.innerText(),/Net charge change\s+-26 pp/);
     assert.match(await records.locator(".period").first().innerText(),/Dec 29, 11:30 – 13:00\s+1 h 30 min\s+Charge 82% → 74% \(-8 pp\)/);
     await page.evaluate(() => { card.hass = {...ha}; });
@@ -446,7 +446,7 @@ assert.equal(manifest.content_in_root,true);
     const levels = [[-11000,90],[-250,80],[-195,79],[-95,70]];
     await limit();
     let shown = await newSession(mixed,levels);
-    assert.match(shown,/Grid off · 2 periods\s+1 h 10 min\s+Longest observed\s+1 h 00 min\s+Net charge change\s+-11 pp/);
+    assert.match(shown,/Grid off · 2 periods\s+1 h 10 min\s+Longest observed · Dec 29\s+1 h 00 min\s+Net charge change\s+-11 pp/);
     assert.match(shown,/2 periods shorter than 10 min not counted\s+Show/);
     assert.equal(await records.locator(".period").count(),2);
     await records.getByRole("button",{name:"Show"}).click();
