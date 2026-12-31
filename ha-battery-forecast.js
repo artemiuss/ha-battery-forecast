@@ -202,6 +202,8 @@
     set hass(value) { this.ha = value; this.received = Date.now(); this.render(); }
     render() {
       if (!this.config || !this.ha || !this.isConnected) return;
+      // Read this first, because Details moves to the new card below.
+      const active = this.shadowRoot.activeElement, chosen = active?.dataset.window;
       const body = node("ha-card");
       const head = node("header");
       head.append(node("h2", title));
@@ -216,9 +218,9 @@
         body.append(node("div", err.message, "warn"));
       }
       if (panel) body.append(panel);
-      const chosen = this.shadowRoot.activeElement?.dataset.window;
       this.shadowRoot.replaceChildren(style.cloneNode(true), body);
-      // Live updates rebuild the card. Keep keyboard focus on the window buttons.
+      // Live updates rebuild the card. Keep keyboard focus on the window buttons and Details.
+      if (active?.isConnected) active.focus({preventScroll:true});
       if (chosen) this.shadowRoot.querySelector('[data-window="' + chosen + '"]')?.focus();
     }
   }
@@ -1265,7 +1267,7 @@
     if (c.outage_schedule)
       body.append(schedulePanel(h,c,{soc,reserve,watts,runtime},grid === "on"));
     // "Not charging" says nothing new while the grid is off.
-    if (grid === "on" || full !== null || power === null)
+    if (grid === "on" || full > 0 || power === null)
       body.append(group("line",node("small","Time to full"),node("b",full === null ?
         (power === null ? "Unavailable" : "Not charging") : full === 0 ? "Full" : duration(full))));
     const details = watts > 0 && runtime * 60 >= 1 ?

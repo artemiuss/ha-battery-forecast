@@ -143,6 +143,18 @@ assert.equal(manifest.content_in_root,true);
     await page.locator(type).getByText("Details",{exact:true}).click();
     await page.evaluate(() => { card.hass = {...ha}; });
     assert(await scenarios.isVisible());
+    assert.equal(await page.evaluate(() => card.shadowRoot.activeElement?.textContent),"Details");
+    // During an outage only a charging battery has a time to full.
+    for (const [grid,soc,power,visible] of [["on",100,0,true],["off",100,500,false],["off",76,500,false],["off",76,-1000,true]]) {
+      await page.evaluate(([grid,soc,power]) => {
+        const states = {...ha.states};
+        for (const [key,value] of Object.entries({grid,soc,power}))
+          states[config[key]] = {...states[config[key]],state:String(value)};
+        card.hass = {...ha,states};
+      },[grid,soc,power]);
+      assert.equal((await text()).includes("Time to full"),visible,grid + soc + power);
+    }
+    await page.evaluate(() => { card.hass = ha; });
     assert.match(await scenarios.innerText(),/\+20% load · 864 W\s+10 h 17 min/);
     assert.match(await scenarios.innerText(),/−20% load · 576 W\s+15 h 25 min/);
     // Render the shipped component at a narrow viewport in both color schemes.
