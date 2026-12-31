@@ -1,6 +1,6 @@
 """Run the shipped notification blueprint inside Home Assistant on simulated outages.
 
-Only the clock is simulated: the time_pattern trigger becomes a test event and
+Only the clock is simulated: the one-minute delay becomes a test event and
 utcnow() and now() follow it. Triggers, templates, reloads and restarts are real. The
 notification action is a fake service that records its calls.
 """
@@ -25,7 +25,7 @@ from homeassistant.util.yaml import dump, load_yaml, parse_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / "battery_shortfall_notification.yaml"
-TICK = 'trigger: time_pattern\n              minutes: "/1"'
+TICK = 'delay: "00:01:00"'
 KYIV = ZoneInfo("Europe/Kyiv")
 IDS = {
     "grid": "binary_sensor.example_grid",
@@ -61,7 +61,7 @@ class House:
         self.directory, self.clock = Path(directory), clock
         self.calls, self.fail = [], False
 
-    def configure(self, tick="trigger: event\n              event_type: test_tick", **inputs):
+    def configure(self, tick="wait_for_trigger: [{trigger: event, event_type: test_tick}]", **inputs):
         """Write the blueprint and one automation, as the UI would."""
         text = FILE.read_text(encoding="utf-8")
         assert text.count(TICK) == 1
@@ -149,6 +149,35 @@ class House:
                  "next_outage": kyiv(4, day=16), "status_today": APPLIES, "status_tomorrow": WAITING}
         await self.set(**{**state, **values})
         await self.set(grid=values.get("grid", "off"))
+
+
+async def real_minute():
+    """Run the shipped file on the real clock past the start of a minute, without a simulated tick."""
+    class Loops(logging.Handler):
+        count = 0
+
+        def emit(self, record):
+            self.count += "Iteration" in record.getMessage()
+
+    loops, log = Loops(), logging.getLogger("homeassistant.components.automation")
+    clock = Clock()
+    clock.now = datetime.now(UTC)
+    with tempfile.TemporaryDirectory() as directory:
+        house = House(directory, clock)
+        house.configure(tick=TICK)
+        await house.start(grid="on")
+        level = log.level
+        log.addHandler(loops)
+        log.setLevel(logging.DEBUG)
+        await house.set(grid="off")
+        assert house.running == 1
+        await asyncio.sleep(62 - datetime.now().second + 1)
+        log.removeHandler(loops)
+        log.setLevel(level)
+        await house.stop()
+    # Home Assistant stops a loop after 10,000 rounds, so one a minute lasts a week.
+    assert 1 <= loops.count <= 3, f"{loops.count} rounds in about a minute"
+    print("PASS one round a minute on the real clock")
 
 
 def shipped_file():
@@ -468,3 +497,4 @@ if __name__ == "__main__":
     logging.getLogger("homeassistant.components.automation").setLevel(logging.CRITICAL)
     with tempfile.TemporaryDirectory(prefix="notification-test-") as directory:
         asyncio.run(main(directory))
+    asyncio.run(real_minute())

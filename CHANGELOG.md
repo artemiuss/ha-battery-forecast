@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.17.2
+
+- Fix the battery shortfall notification stopping after about three hours of an outage. It checked about 50 times a minute instead of once and reached Home Assistant's limit for repeats. If you use the notification, import the blueprint again and reload automations.
+
+[Compare with v0.17.1](https://github.com/artemiuss/ha-battery-forecast/compare/v0.17.1...v0.17.2)
+
 ## v0.17.1
 
 - Name the longest outages by period: in 7 days, in 30 days and on record. Show the date of each and when the records begin.

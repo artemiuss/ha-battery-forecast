@@ -157,9 +157,8 @@ actions:
                   {%- endif %}
             - sequence: !input notify
               continue_on_error: true
-        - wait_for_trigger:
-            - trigger: time_pattern
-              minutes: "/1"
+        # A time_pattern wait would fire many times within the first second of a minute.
+        - delay: "00:01:00"
         - variables:
             back: "{{ (back or as_timestamp(now()) | int) if is_state(grid, 'on') else 0 }}"
       until: "{{ back and as_timestamp(now()) | int - back >= 600 }}"
