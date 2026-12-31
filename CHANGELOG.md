@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.16.0
+
+- Show the estimated cutoff time in the Battery Forecast card.
+- Optionally switch the averaging window with buttons on the card. They write to a dropdown helper, so sensors and other cards use the same window. One card can replace a set of cards with different windows.
+
+[Compare with v0.15.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.15.0...v0.16.0)
+
 ## v0.15.0
 
 - Show the length and start of the current outage at the top of the Grid Outages card, updated live. A loss of the grid reading for up to 10 minutes does not restart the count.

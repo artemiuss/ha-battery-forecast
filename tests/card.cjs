@@ -88,7 +88,52 @@ assert.equal(manifest.content_in_root,true);
       ["sensor.byd_state_of_charge","sensor.solarnet_power_battery","sensor.solarnet_power_load_consumed","",""]
     ]);
     await page.waitForTimeout(100);
-    assert.match(await text(),/12 h 20 min/);
+    assert.match(await text(),/12 h 20 min\s+Would last until \w{3}, \w{3} \d+, \d\d:\d\d\s+720 W · 15 min average/);
+    // A helper chooses the window. Buttons write to it and other settings stay.
+    await page.evaluate(() => {
+      window.base = {states:ha.states,callApi:ha.callApi};
+      window.services = [];
+      const select = state => ({state,attributes:{options:["5 min","15 min","60 min","Never"]}});
+      ha.states = {...ha.states,"input_select.window":select("15 min"),
+        "input_select.scene":{state:"Day",attributes:{options:["Day","5 nights"]}}};
+      ha.config = {time_zone:"Europe/Kyiv"};
+      window.loads = [];
+      ha.callApi = async (_,url) => { loads.push(url); return [[{state:"720",last_changed:new Date(Date.now()-7200000).toISOString()}]]; };
+      ha.callService = async (...call) => {
+        services.push(call);
+        ha.states = {...ha.states,"input_select.window":select(call[2].option)};
+        card.hass = ha;
+      };
+      card.hass = ha;
+      card.setConfig({...config,minutes:"30",window_entity:"input_select.window"});
+    });
+    const pressed = page.locator(type).locator('.windows [aria-pressed="true"]');
+    assert.deepEqual(await page.locator(type).locator(".windows button").allInnerTexts(),["5","15","60"]);
+    assert.equal(await pressed.innerText(),"15");
+    await page.locator(type).getByRole("button",{name:"60 min"}).click();
+    await page.locator(type).getByText("720 W · 60 min average").waitFor();
+    assert.equal(await pressed.innerText(),"60");
+    assert.deepEqual(await page.evaluate(() => services),
+      [["input_select","select_option",{option:"60 min"},{entity_id:"input_select.window"}]]);
+    assert.equal(await page.evaluate(() => loads.length),2);
+    assert.equal(await page.evaluate(() => card.shadowRoot.activeElement?.dataset.window),"60");
+    assert(await page.locator(type).evaluate(el => el.shadowRoot.querySelector("ha-card").scrollWidth <= el.clientWidth));
+    // Without a usable choice the card keeps its own window.
+    await page.evaluate(() => {
+      ha.states = {...ha.states,"input_select.window":{...ha.states["input_select.window"],state:"unavailable"}};
+      card.hass = ha;
+    });
+    await page.locator(type).getByText("720 W · 30 min average").waitFor();
+    await page.evaluate(() => card.setConfig({...config,window_entity:"input_select.scene"}));
+    assert.match(await text(),/Select an averaging window helper/);
+    await page.evaluate(() => {
+      Object.assign(ha,base);
+      delete ha.config;
+      delete ha.callService;
+      card.hass = ha;
+      card.setConfig(config);
+    });
+    await page.locator(type).getByText("15 min average").waitFor();
     assert.match(await text(),/1 h 01 min/);
     assert.match(await text(),/15 min average/);
     const scenarios = page.locator(".scenarios");
@@ -865,6 +910,7 @@ assert.equal(manifest.content_in_root,true);
     await least.fill("25");
     await apply.click();
     assert.equal(await page.evaluate(() => result.min_outage_minutes),25);
+    assert.equal(await page.getByLabel(/Averaging window helper/).count(),0);
     const picker = page.getByLabel(/Outage schedule/);
     assert.deepEqual(await picker.locator("option").allInnerTexts(),
       ["Choose…","sensor.a_other_electricity","sensor.plan_electricity"]);

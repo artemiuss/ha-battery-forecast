@@ -148,6 +148,8 @@ Each estimate needs at least three consistent spans of ten percentage points or 
 
 Select grid availability, battery percentage, shutdown reserve, battery power and house load from the same inverter. Review the example calibration. Power must use watts and charging must be negative. Use 0 minutes for live power. For other windows the card requests load history once per minute while open. It uses the time-weighted average when at least 90% of the window is covered. Otherwise it labels the live fallback.
 
+The card also shows the clock time when the charge should reach the reserve. To switch the averaging window on the card, create a **Dropdown** helper with options such as `5 min`, `15 min` and `60 min` and select it under **Averaging window helper** (or set `window_entity`). The buttons write to that helper, so other cards and sensors can follow the same choice. The YAML package below already includes one, `input_select.inverter_runtime_avg_window`. With it, this one card replaces the Markdown and entity cards from card.yaml.
+
 This standalone card calculates in the browser. Keep the package below for persistent sensors, grid transition tracking, BatteryTray and Android widgets.
 
 To roll back, remove this card from the view and uninstall its resource. The YAML examples are independent.

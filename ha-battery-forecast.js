@@ -24,6 +24,9 @@
     button{cursor:pointer;font-weight:600}
     button:disabled{opacity:.5;cursor:default}
     button.primary{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
+    .windows{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+    .windows button{font-size:13px;padding:4px 9px;background:none}
+    .windows button[aria-pressed=true]{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
     .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     .panel{padding:15px;border-radius:12px;background:var(--secondary-background-color,#eff6f8);margin:14px 0}
     .projection{margin-top:14px;color:var(--primary-color,#087b79)}
@@ -199,7 +202,10 @@
         body.append(node("div", err.message, "warn"));
       }
       if (panel) body.append(panel);
+      const chosen = this.shadowRoot.activeElement?.dataset.window;
       this.shadowRoot.replaceChildren(style.cloneNode(true), body);
+      // Live updates rebuild the card. Keep keyboard focus on the window buttons.
+      if (chosen) this.shadowRoot.querySelector('[data-window="' + chosen + '"]')?.focus();
     }
   }
   // The outage history on its own. It needs no inverter and is always expanded.
@@ -273,7 +279,35 @@
       check(Number.isFinite(val) && val >= min && val <= max, label + " must be between " + min + " and " + max + ".");
     }
     check(windows.includes(String(c.minutes ?? 15)), "Choose a valid averaging window.");
+    check(!c.window_entity || (windowSelects(hass).includes(c.window_entity)),
+      "Select an averaging window helper with options such as 5 min or leave it empty.");
     checkShortest(c);
+  }
+  // An optional input_select such as "5 min", "15 min" can hold the window.
+  // Other sensors and cards then use the same choice.
+  function windowOptions(hass, id) {
+    return (hass.states[id]?.attributes.options ?? []).map(option =>
+      ({option,minutes:/^\d+(?: ?min(?:utes)?)?$/.exec(option) && String(parseInt(option,10))}))
+      .filter(({minutes}) => windows.includes(minutes));
+  }
+  function windowSelects(hass) {
+    return byUnit(hass,null,["input_select"]).filter(id => windowOptions(hass,id).length > 1);
+  }
+  function windowButtons(card, minutes) {
+    const id = card.config.window_entity;
+    const row = group("windows",node("small","Average, min"));
+    row.role = "group";
+    row.setAttribute("aria-label","Averaging window");
+    for (const {option,minutes:value} of windowOptions(card.ha,id)) {
+      const el = button(value === "0" ? "Live" : value,() => {
+        void card.ha.callService("input_select","select_option",{option},{entity_id:id});
+      });
+      el.dataset.window = value;
+      el.setAttribute("aria-label",value === "0" ? "Live load" : value + " min");
+      el.setAttribute("aria-pressed",String(Number(value) === minutes));
+      row.append(el);
+    }
+    return row;
   }
   function checkShortest(c) {
     const least = c[shortest.key] === undefined ? shortest.initial : c[shortest.key];
@@ -326,6 +360,9 @@
     root.append(node("p","Select one inverter. Battery power must be negative while charging."));
     for (const [key,label,unit,domains] of fields) root.append(bind(c,key,label,byUnit(editor.ha,unit,domains)));
     root.append(bind(c,"minutes","Average load in minutes (0 uses live power)",windows));
+    const selects = windowSelects(editor.ha);
+    if (selects.length || c.window_entity)
+      root.append(bind(c,"window_entity","Averaging window helper (optional, adds buttons to the card)",selects));
     root.append(bind(c,shortest.key,shortest.label,null,true));
     const schedules = scheduleSensors(editor.ha);
     if (schedules.length || c.outage_schedule)
@@ -1070,6 +1107,17 @@
 
   function display(card, body, head) {
     const h = card.ha, c = {...defaults, ...card.config};
+    if (c.window_entity) {
+      const chosen = windowOptions(h,c.window_entity).find(({option}) => option === h.states[c.window_entity].state);
+      if (chosen) c.minutes = chosen.minutes;
+    }
+    const minutes = Number(c.minutes ?? 15);
+    if (card.minutes !== minutes) {
+      // The average and the forecast checks belong to one window.
+      clearTimeout(card.timer);
+      card.pending = card.history = card.score = null;
+      card.minutes = minutes;
+    }
     const soc = reading(h,c.soc), reserve = reading(h,c.reserve);
     const power = reading(h,c.power), live = reading(h,c.load), grid = h.states[c.grid].state;
     check(["on","off"].includes(grid), "Grid reading unavailable.");
@@ -1086,7 +1134,6 @@
         c.correction = 1;
       }
     }
-    const minutes = Number(c.minutes ?? 15);
     if (minutes && !card.pending && !card.history) updateHistory(card, minutes);
     const avg = card.history?.watts;
     const watts = avg ?? live;
@@ -1097,10 +1144,16 @@
       c.tail_min * (100 - soc) / (100 - c.knee);
     head.append(node("b",grid === "on" ? "Grid on" : "Grid off",grid === "on" ? "accent" : "warn"));
     body.append(group("line",node("strong",soc + "%"),node("small","Reserve " + reserve + "%")),bar(soc));
-    body.append(group("panel",node("small",grid === "on" ? "Backup if power fails" : "Remaining backup"),
-      node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"),
-      node("small",Math.round(watts) + " W · " + (avg != null ? minutes + " min average" :
-        minutes ? "live load (no average yet)" : "live load"))));
+    const backup = group("panel",node("small",grid === "on" ? "Backup if power fails" : "Remaining backup"),
+      node("strong",watts > 0 ? duration(runtime * 60) : "Waiting for load"));
+    if (watts > 0 && runtime * 60 >= 1)
+      backup.append(node("small",(grid === "on" ? "Would last until " : "Estimated cutoff ") +
+        new Intl.DateTimeFormat("en-US",{timeZone:h.config?.time_zone,weekday:"short",month:"short",day:"numeric",
+          hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(Date.now() + runtime * 3600000)));
+    backup.append(node("small",Math.round(watts) + " W · " + (avg != null ? minutes + " min average" :
+      minutes ? "live load (no average yet)" : "live load")));
+    if (c.window_entity) backup.append(windowButtons(card,minutes));
+    body.append(backup);
     if (c.outage_schedule)
       body.append(schedulePanel(h,c,{soc,reserve,watts,runtime},grid === "on"));
     if (watts > 0 && runtime * 60 >= 1)
