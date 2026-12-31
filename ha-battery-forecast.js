@@ -412,6 +412,9 @@
   }
   // Treat Recorder rows as state changes. Carry an initial value into the
   // window, but never infer what happened before the first known state.
+  // A loss of the reading for up to ten minutes with the grid off on both sides
+  // does not split an outage.
+  const maxGap = 10 * 60000;
   function outageStats(rows, c, start, end, liveGrid) {
     function changes(id) {
       const events = [];
@@ -436,9 +439,12 @@
       const elapsed = until - from;
       if (grid === "on" || grid === "off") covered += elapsed;
       if (grid === "off" && elapsed > 0) {
-        // Time without a reading since the last period, if the grid was not seen on.
-        const gap = spans.length && !returned ? from - spans[spans.length-1].until : null;
-        spans.push({from,until,elapsed,partial,ongoing,gap,interrupted:state !== "on" && !ongoing});
+        const interrupted = state !== "on" && !ongoing, last = spans[spans.length-1];
+        const gap = last && !returned ? from - last.until : Infinity;
+        if (gap <= maxGap) {
+          covered += gap;
+          Object.assign(last,{until,elapsed:until - last.from,ongoing,interrupted,lost:last.lost + gap});
+        } else spans.push({from,until,elapsed,partial,ongoing,interrupted,lost:0});
         returned = false;
       }
       if (grid === "on") returned = true;
@@ -448,14 +454,19 @@
     }
     if (!covered) return null;
     const charge = changes(c.soc);
-    let index = 0, soc = null;
+    let index = 0, soc = null, missing = null;
     function readUntil(time) {
       let gap = false;
       while (index < charge.length && charge[index].time <= time) {
-        soc = number(charge[index++].state);
+        const row = charge[index++];
+        soc = number(row.state);
         if (soc === null || soc < 0 || soc > 100) {
           soc = null;
-          gap = true;
+          missing ??= row.time;
+        } else {
+          // The same short loss usually affects the charge reading too.
+          if (missing !== null && row.time - missing > maxGap) gap = true;
+          missing = null;
         }
       }
       return gap;
@@ -609,18 +620,17 @@
   }
 
   // Runs on every live update. The live state gives the start until the history
-  // is loaded. Then join periods split by a short loss of the grid reading.
-  const maxGap = 10 * 60000;
+  // is loaded. A short loss of the reading resets it, the history does not.
   function updateCurrent(card) {
     const {current,snapshot,zone} = card.outages, live = card.ha.states[card.config.grid];
     let from = live?.state === "off" ? Date.parse(live.last_changed) : NaN;
     if (!Number.isFinite(from)) return current.replaceChildren();
-    const spans = snapshot?.stats?.spans ?? [];
-    let i = spans.length - 1, lost = 0, unsure = false;
-    if (spans[i]?.ongoing && from <= snapshot.end) {
-      while (spans[i].gap !== null && spans[i].gap <= maxGap) lost += spans[i--].gap;
-      from = Math.min(from,spans[i].from);
-      unsure = spans[i].partial;
+    const last = snapshot?.stats?.spans.at(-1);
+    let lost = 0, unsure = false;
+    if (last?.ongoing && from <= snapshot.end) {
+      from = Math.min(from,last.from);
+      lost = last.lost;
+      unsure = last.partial;
     }
     const since = new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric",
       hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(from);
@@ -628,8 +638,11 @@
     const box = group("panel",node("small","Current outage"),
       node("strong",(unsure ? "At least " : "") + (minutes < 1 ? "<1 min" : duration(minutes))),
       node("small","Since " + since + (unsure ? " or earlier" : "")));
-    if (lost) box.append(node("small","Includes " + (lost < 60000 ? "<1 min" : duration(lost / 60000)) + " without a grid reading"));
+    if (lost) box.append(lostNote(lost));
     current.replaceChildren(box);
+  }
+  function lostNote(lost) {
+    return node("small","Includes " + (lost < 60000 ? "<1 min" : duration(lost / 60000)) + " without a grid reading");
   }
 
   // Filter here, not in the shared snapshot. Cards can use different limits and
@@ -696,13 +709,14 @@
         list.append(node("summary",older + (older === 1 ? " older period" : " older periods")));
         result.append(list);
       }
-      const {from,until,elapsed:ms,partial,ongoing,interrupted,charge} = spans[spans.length-1-i];
+      const {from,until,elapsed:ms,partial,ongoing,interrupted,charge,lost} = spans[spans.length-1-i];
       const range = timestamp(from) + " – " + (ongoing ? "ongoing" :
         date.format(from) === date.format(until) ? clock.format(until) : timestamp(until));
       const row = group("period",metric(range,elapsed(ms)));
       if (partial || interrupted) row.append(node("small",[
         partial && "Start unknown",interrupted && "End unknown"
       ].filter(Boolean).join(" · "),"warn"));
+      if (lost) row.append(lostNote(lost));
       if (view.charge) row.append(node("small",charge ? "Charge " + charge.before + "% → " + charge.after +
         "% (" + delta(charge.after-charge.before) + ")" : "Charge change unknown"));
       list.append(row);

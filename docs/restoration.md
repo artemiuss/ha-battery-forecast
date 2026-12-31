@@ -25,7 +25,7 @@ Expand **Grid outages · last 7 days** while the grid is off to see it. The esti
 ## How it works
 
 1. The card uses the seven-day outage history already loaded for the outage details. The option adds no Home Assistant requests and stores nothing.
-2. It keeps only past outages observed from start to end. Outages with an unknown start or end are excluded, and so is the ongoing one.
+2. It keeps only past outages observed from start to end. Outages with an unknown start or end are excluded, and so is the ongoing one. A loss of the grid reading for up to 10 minutes during an outage does not exclude it.
 3. Of those, it keeps the outages that lasted longer than the current one so far. For each it takes the time that was still left at this point.
 4. It shows the middle half of those remaining times (25th to 75th percentile) and the time within which half of them ended.
 

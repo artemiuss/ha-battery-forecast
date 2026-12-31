@@ -160,6 +160,11 @@ const type = "ha-grid-outages";
     };
     const split = [[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-618,"off"]];
     assert.match(await ongoing(split,-618),/Current outage\s+13 h 20 min\s+Since Dec 29, 00:46\s+Includes 0 h 02 min without a grid reading/);
+    // The list has the same single period. Its charge survives the same short loss.
+    const joined = await records.innerText();
+    assert.match(joined,/Grid off · 1 period\s+13 h 20 min\s+Longest observed\s+13 h 20 min/);
+    assert.match(joined,/Dec 29, 00:46 – ongoing\s+13 h 20 min\s+Includes 0 h 02 min without a grid reading/);
+    assert.doesNotMatch(joined,/unknown|Partial/);
     const loaded = await queries();
     await page.evaluate(() => { clock += 7 * 60000; card.hass = ha; });
     assert.match(await current.innerText(),/13 h 27 min\s+Since Dec 29, 00:46/);
@@ -168,6 +173,19 @@ const type = "ha-grid-outages";
       /At least 10 h 18 min\s+Since [^\n]+ or earlier$/);
     assert.match(await ongoing([[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-619,"on"],[-618,"off"]],-618),
       /Current outage\s+10 h 18 min\s+Since [^\n]+\d$/);
+    assert.equal(await records.locator(".period").count(),2);
+    // Exactly ten minutes joins, more does not. Charge gaps follow the same limit.
+    for (const [minutes,periods] of [[10,1],[11,2]]) {
+      await page.evaluate(minutes => {
+        const base = (clock - Date.parse(iso(0))) / 60000;
+        chargeRows = [[-11000,90],[base-620,"unavailable"],[base-620+minutes,70],[base-5,60]];
+      },minutes);
+      await ongoing([[-11000,"on"],[-800,"off"],[-620,"unavailable"],[-620+minutes,"off"]],-620+minutes);
+      assert.equal(await records.locator(".period").count(),periods);
+      const text = await records.innerText();
+      if (periods === 1) assert.match(text,/Charge 90% → 60% \(-30 pp\)/);
+      else assert.match(text,/End unknown\s+Charge change unknown/);
+    }
     // The same split outage, now over.
     await page.evaluate(() => {
       Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:new Date(clock).toISOString()});

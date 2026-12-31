@@ -85,11 +85,11 @@ Expand **Grid outages · last 7 days** at the bottom of the dashboard card. The 
 
 ![Mobile outage history with three simulated grid interruptions](docs/outages.png)
 
-**Grid-off time does not establish battery runtime.** Solar power, a generator or a shutdown can change how long the battery actually supplied the house. Charge changes are in percentage points (pp). A drop from 82% to 74% contributes −8 pp. A rise contributes a positive value. The total includes only periods with valid charge history throughout. A count such as 3/4 means that three of four periods contributed.
+**Grid-off time does not establish battery runtime.** Solar power, a generator or a shutdown can change how long the battery actually supplied the house. Charge changes are in percentage points (pp). A drop from 82% to 74% contributes −8 pp. A rise contributes a positive value. The total includes only periods with valid charge history throughout, apart from losses of up to 10 minutes. A count such as 3/4 means that three of four periods contributed.
 
 Periods shorter than **10 minutes** are hidden and left out of the count and the totals. A note shows how many. Select **Show** next to it to list and count them until you leave the dashboard. Change the limit under **Hide outages shorter than** in the visual editor or with `min_outage_minutes` in YAML. Use `0` to show every period. The ongoing outage is always shown. The limit applies to the observed part of a period, so a longer outage split by gaps in the history can also be hidden.
 
-The card treats each recorded state as active until the next change. It counts only observed portions of grid-off periods within the seven-day window. An outage already in progress at the start has an unknown start time. Unknown and unavailable grid states split periods and leave gaps in the total. If the last recorded grid state disagrees with the live reading at query time, the card excludes that final interval. Silent sensor or Recorder failures can still go undetected.
+The card treats each recorded state as active until the next change. It counts only observed portions of grid-off periods within the seven-day window. An outage already in progress at the start has an unknown start time. If the grid reading was lost for up to 10 minutes and the grid was off before and after, the outage stays one period, the lost time counts and the card says so. Longer unknown and unavailable states split periods and leave gaps in the total. If the last recorded grid state disagrees with the live reading at query time, the card excludes that final interval. Silent sensor or Recorder failures can still go undetected.
 
 Times use the Home Assistant time zone. **Ongoing** refers to the snapshot time shown above the totals. The card reads grid and charge history from Recorder on expansion and refreshes every 15 minutes while expanded. Cards with the same sensors, user and connection share the snapshot across averaging windows. It stays in memory only. Missing Recorder history leaves live estimates available.
 
@@ -108,7 +108,7 @@ min_outage_minutes: 10
 estimate_restoration: false
 ```
 
-During an outage the top of the card shows how long it has lasted and when it started, updated live. If the grid reading was lost for up to 10 minutes while the grid was off, the time before the loss is included and the card says so. The list below still shows such an outage as separate periods. **At least** means that the start is unknown.
+During an outage the top of the card shows how long it has lasted and when it started, updated live. **At least** means that the start is unknown.
 
 To avoid showing the history twice, turn off **Show grid outages of the last 7 days** in the Battery Forecast card (or set `show_outages: false`). Both cards share the loaded history. When the grid fails or returns, the separate card reloads the list after at least 10 seconds and no more than once a minute.
 
