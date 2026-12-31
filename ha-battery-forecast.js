@@ -5,7 +5,7 @@
   const outageType = "ha-grid-outages", outageTitle = "Grid Outages";
   const style = document.createElement("style");
   style.textContent = `
-    :host{display:block;color:var(--primary-text-color,#193549);font:15px/1.45 var(--primary-font-family,system-ui)}
+    :host{display:block;color:var(--primary-text-color,#193549);font:15px/1.45 var(--ha-font-family-body,var(--primary-font-family,system-ui))}
     *{box-sizing:border-box;min-width:0}
     ha-card{display:block;background:var(--ha-card-background,var(--card-background-color,#fff));border-radius:var(--ha-card-border-radius,18px);padding:20px}
     header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.19.2
+
+- Use the Home Assistant font. On Windows the card used the system font next to cards in Roboto.
+
+[Compare with v0.19.1](https://github.com/artemiuss/ha-battery-forecast/compare/v0.19.1...v0.19.2)
+
 ## v0.19.1
 
 - Show the outage chart and the longest outages side by side when the Grid Outages card is at least 640 px wide. Narrow cards look as before.
