@@ -412,9 +412,28 @@
   }
   // Treat Recorder rows as state changes. Carry an initial value into the
   // window, but never infer what happened before the first known state.
-  // A loss of the reading for up to ten minutes with the grid off on both sides
-  // does not split an outage.
+  // Bridge a loss of the grid reading for up to ten minutes. The same state on
+  // both sides continues. A different one starts at the last known moment.
   const maxGap = 10 * 60000;
+  function bridge(events) {
+    const steady = [], bridged = [];
+    let known = null, lostAt = null;
+    for (const event of events) {
+      if (event.state !== "on" && event.state !== "off") {
+        if (lostAt === null) steady.push(event);
+        lostAt ??= event.time;
+        continue;
+      }
+      if (lostAt !== null && known && event.time - lostAt <= maxGap) {
+        steady.pop();
+        if (event.state !== known) steady.push({time:lostAt,state:event.state});
+        if (event.state === "off") bridged.push({time:lostAt,elapsed:event.time - lostAt});
+      } else steady.push(event);
+      known = event.state;
+      lostAt = null;
+    }
+    return {steady,bridged};
+  }
   function outageStats(rows, c, start, end, liveGrid) {
     function changes(id) {
       const events = [];
@@ -429,8 +448,9 @@
       return events.sort((a,b) => a.time-b.time);
     }
     const spans = [];
-    let grid, partial, from = start, covered = 0, returned = false;
-    for (const {time,state,ongoing = false} of [...changes(c.grid), {time:end,ongoing:true}]) {
+    const {steady,bridged} = bridge(changes(c.grid));
+    let grid, partial, from = start, covered = 0;
+    for (const {time,state,ongoing = false} of [...steady, {time:end,ongoing:true}]) {
       // Recorder may lag behind the live sensor. A conflicting last state
       // gives no reliable time for the missing transition.
       if (ongoing && grid !== liveGrid) break;
@@ -439,22 +459,16 @@
       const elapsed = until - from;
       if (grid === "on" || grid === "off") covered += elapsed;
       if (grid === "off" && elapsed > 0) {
-        const interrupted = state !== "on" && !ongoing, last = spans[spans.length-1];
-        const gap = last && !returned ? from - last.until : Infinity;
-        if (gap <= maxGap) {
-          covered += gap;
-          Object.assign(last,{until,elapsed:until - last.from,ongoing,interrupted,lost:last.lost + gap});
-        } else spans.push({from,until,elapsed,partial,ongoing,interrupted,lost:0});
-        returned = false;
+        const lost = bridged.filter(b => b.time >= from && b.time < until).reduce((ms,b) => ms + b.elapsed,0);
+        spans.push({from,until,elapsed,partial,ongoing,lost,interrupted:state !== "on" && !ongoing});
       }
-      if (grid === "on") returned = true;
       partial = grid !== "on" || time <= start;
       grid = state;
       from = until;
     }
     if (!covered) return null;
     const charge = changes(c.soc);
-    let index = 0, soc = null, missing = null;
+    let index = 0, soc = null, nearest = null, missing = null;
     function readUntil(time) {
       let gap = false;
       while (index < charge.length && charge[index].time <= time) {
@@ -467,15 +481,18 @@
           // The same short loss usually affects the charge reading too.
           if (missing !== null && row.time - missing > maxGap) gap = true;
           missing = null;
+          nearest = soc;
         }
       }
       return gap;
     }
+    // Right after a loss the last known charge still applies.
+    const near = time => soc ?? (missing !== null && time - missing <= maxGap ? nearest : null);
     for (const span of spans) {
       readUntil(span.from);
-      const before = soc;
-      const gap = readUntil(span.until);
-      if (!gap && before !== null && soc !== null) span.charge = {before,after:soc};
+      const before = near(span.from);
+      const gap = readUntil(span.until), after = near(span.until);
+      if (!gap && before !== null && after !== null) span.charge = {before,after};
     }
     return {spans,incomplete:covered < end - start};
   }

@@ -184,8 +184,21 @@ const type = "ha-grid-outages";
       assert.equal(await records.locator(".period").count(),periods);
       const text = await records.innerText();
       if (periods === 1) assert.match(text,/Charge 90% → 60% \(-30 pp\)/);
-      else assert.match(text,/Real end unknown, grid reading lost\s+Charge change unknown/);
+      else assert.match(text,/Real end unknown, grid reading lost\s+Charge 90% → 90% \(0 pp\)/);
     }
+    // A short loss while the grid fails or returns. Count from the nearest reading.
+    await page.evaluate(() => {
+      const base = (clock - Date.parse(iso(0))) / 60000;
+      chargeRows = [[-11000,95],[base-900,"unavailable"],[base-895,94],[base-700,"unavailable"],[base-692,80]];
+    });
+    await ongoing([[-11000,"on"],[-900,"unavailable"],[-895,"off"],[-700,"unavailable"],[-698,"unknown"],[-692,"on"],
+      [-600,"unavailable"],[-595,"on"],[-60,"off"]],-60);
+    const edges = await records.innerText();
+    assert.match(edges,/3 h 20 min\s+Includes 0 h 05 min without a grid reading\s+Charge 95% → 94% \(-1 pp\)/);
+    assert.doesNotMatch(edges,/unknown|Partial/);
+    // The same start, but eleven minutes without a reading.
+    await ongoing([[-11000,"on"],[-900,"unavailable"],[-889,"off"],[-700,"on"],[-60,"off"]],-60);
+    assert.match(await records.innerText(),/Partial[\s\S]*3 h 09 min\s+Real start unknown, no grid reading before/);
     // The same split outage, now over.
     await page.evaluate(() => {
       Object.assign(ha.states["binary_sensor.inverter_grid"],{state:"on",last_changed:new Date(clock).toISOString()});

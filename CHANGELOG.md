@@ -3,6 +3,7 @@
 ## v0.17.1
 
 - Name the longest outages by period: in 7 days, in 30 days and on record. Show the date of each and when the records begin.
+- When the grid or charge reading is lost for up to 10 minutes just as the grid fails or returns, use the nearest reading instead of an unknown start, end or charge change.
 - Say in plain words why the real start or end of a period is unknown.
 
 [Compare with v0.17.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.17.0...v0.17.1)

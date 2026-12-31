@@ -598,7 +598,7 @@ assert.equal(manifest.content_in_root,true);
       /No estimate\s+.*: 6 of 6\./);
     assert.match(await records.innerText(),/9 periods/);
     assert.match(await outage([[-11000,"on"],now]),/No estimate\s+No past outage was observed/);
-    assert.match(await outage([...usual,[-40,"unknown"],now]),/No estimate\s+The start of this outage is unknown/);
+    assert.match(await outage([...usual,[-41,"unknown"],now]),/No estimate\s+The start of this outage is unknown/);
 
     // The grid failed, or returned and failed again, after the snapshot.
     const later = {state:"off",last_changed:"2026-12-29T19:04:00Z"};
