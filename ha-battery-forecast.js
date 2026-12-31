@@ -40,6 +40,8 @@
     .score button{font-size:13px;padding:5px 9px}
     .scenarios{margin-top:-5px;font-size:14px}
     details{margin:12px 0}summary{cursor:pointer;margin-bottom:10px}
+    .more{border-top:1px solid var(--divider-color,#e4edf1);margin:14px 0 0;padding-top:12px}
+    .more summary{color:var(--primary-color,#087b79);font-weight:600;margin:0}
     .outages{border-top:1px solid var(--divider-color,#e4edf1);margin:14px 0 0;padding-top:12px;overflow-wrap:anywhere}
     .outages summary{color:var(--primary-color,#087b79);font-weight:600;margin:0}
     .outages .line{margin:4px 0;font-size:14px}
@@ -1172,21 +1174,21 @@
     }
     if (completed) saveScores(state);
     if (!state.checks.some(item => item.errors.length || item.sample)) return null;
-    const panel = group("score");
+    const panel = group("score",node("small","Forecast checks against the real charge"));
     if (state.last) {
       const {minutes,actual,predicted} = state.last;
       panel.append(node("small","Last " + horizonLabel(minutes) + " forecast " +
         predicted.toFixed(1) + "% · actual " + actual + "%"));
     }
     const hasErrors = state.checks.some(item => item.errors.length);
-    if (hasErrors) panel.append(node("b","Mean absolute error"));
+    if (hasErrors) panel.append(node("b","Usually off by"));
     for (const {minutes,errors,sample} of state.checks) {
       const count = errors.length;
       if (!count && !sample) continue;
       const mean = count ? errors.reduce((a,b) => a+b,0) / count : null;
       panel.append(group("line",node("small",horizonLabel(minutes)),node("small",count ?
-        mean.toFixed(1) + " pp · " + count + (count === 1 ? " check" : " checks") :
-        "Checking " + sample.predicted.toFixed(1) + "%")));
+        mean.toFixed(1) + "% · " + count + (count === 1 ? " check" : " checks") :
+        sample.predicted.toFixed(1) + "% expected")));
     }
     if (hasErrors) {
       const clear = button("Clear history",() => {
@@ -1198,6 +1200,16 @@
       panel.append(group("line",node("small",state.persistent ? "This browser" : "This session"),clear));
     }
     return panel;
+  }
+
+  // The same element stays in use, so live updates do not close it.
+  function moreDetails(card, content) {
+    if (!card.more) {
+      card.more = node("details",null,"more");
+      card.more.append(node("summary","Details"));
+    }
+    card.more.replaceChildren(card.more.firstChild,...content);
+    return card.more;
   }
 
   function display(card, body, head) {
@@ -1251,15 +1263,18 @@
     body.append(backup);
     if (c.outage_schedule)
       body.append(schedulePanel(h,c,{soc,reserve,watts,runtime},grid === "on"));
-    if (watts > 0 && runtime * 60 >= 1)
-      body.append(scenarios(watts,soc-reserve,c),projection(soc,reserve,runtime));
+    // "Not charging" says nothing new while the grid is off.
+    if (grid === "on" || full !== null || power === null)
+      body.append(group("line",node("small","Time to full"),node("b",full === null ?
+        (power === null ? "Unavailable" : "Not charging") : full === 0 ? "Full" : duration(full))));
+    const details = watts > 0 && runtime * 60 >= 1 ?
+      [scenarios(watts,soc-reserve,c),projection(soc,reserve,runtime)] : [];
     const score = assess(card,soc,reserve,rate,grid === "off" && power > 0 && watts > 0 &&
       h.connected !== false);
-    if (score) body.append(score);
-    body.append(group("line",node("small","Time to full"),node("b",full === null ?
-      (power === null ? "Unavailable" : "Not charging") : full === 0 ? "Full" : duration(full))));
+    if (score) details.push(score);
     if (c.auto_calibrate === true)
-      body.append(group("line",node("small",calibrationLabel(card.calibration))));
+      details.push(group("line",node("small",calibrationLabel(card.calibration))));
+    if (details.length) body.append(moreDetails(card,details));
   }
 
   if (!customElements.get(type)) {

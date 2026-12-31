@@ -137,6 +137,12 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await text(),/1 h 01 min/);
     assert.match(await text(),/15 min average/);
     const scenarios = page.locator(".scenarios");
+    // Secondary readings stay folded until asked for. Live updates keep them open.
+    assert.doesNotMatch(await text(),/20% load|Projected charge/);
+    assert(!(await scenarios.isVisible()));
+    await page.locator(type).getByText("Details",{exact:true}).click();
+    await page.evaluate(() => { card.hass = {...ha}; });
+    assert(await scenarios.isVisible());
     assert.match(await scenarios.innerText(),/\+20% load · 864 W\s+10 h 17 min/);
     assert.match(await scenarios.innerText(),/−20% load · 576 W\s+15 h 25 min/);
     // Render the shipped component at a narrow viewport in both color schemes.
@@ -170,11 +176,11 @@ assert.equal(manifest.content_in_root,true);
       for (let i=1;i<=15;i++) advance(1,{load:1200,soc:80-Math.floor(i/5)});
     });
     assert.match(await text(),/forecast 78.0% · actual 77%/);
-    assert.match(await text(),/Mean absolute error\s+15 min\s+1.0 pp · 1 check/);
+    assert.match(await text(),/Usually off by\s+15 min\s+1.0% · 1 check/);
     await page.evaluate(() => {
       for (let i=1;i<=15;i++) advance(1,{soc:77-Math.floor(i/5)});
     });
-    assert.match(await text(),/Mean absolute error\s+15 min\s+0.5 pp · 2 checks/);
+    assert.match(await text(),/Usually off by\s+15 min\s+0.5% · 2 checks/);
     await page.evaluate(() => {
       // Fifteen minutes pass without new HA data. Local rerenders cannot fill the gap.
       advance(15);
@@ -188,7 +194,7 @@ assert.equal(manifest.content_in_root,true);
       advance(1,{soc:"unavailable"});
       for (let i=0;i<14;i++) advance(1,{soc:70});
     });
-    assert.match(await text(),/0.5 pp · 2 checks/);
+    assert.match(await text(),/0.5% · 2 checks/);
     await page.evaluate(() => advance(1,{soc:10}));
     assert.equal(await host.locator(".projection").count(),0);
     await page.evaluate(() => advance(1,{soc:76,load:0}));
@@ -200,17 +206,17 @@ assert.equal(manifest.content_in_root,true);
       advance(0,{grid:"on",soc:80,power:400,load:400});
       card.setConfig(longConfig);
     });
-    assert.match(await text(),/0.5 pp · 2 checks/);
+    assert.match(await text(),/0.5% · 2 checks/);
     await host.getByRole("button",{name:"Clear history"}).click();
-    assert.doesNotMatch(await text(),/Mean absolute/);
+    assert.doesNotMatch(await text(),/Usually off/);
     await page.evaluate(() => {
       advance(0,{grid:"off"});
       for(let i=1;i<=360;i++) advance(1,{load:500,soc:80-Math.floor(i/12)});
     });
     const score = host.locator(".score");
     assert.match(await score.innerText(),/Last 6 h forecast 56.0% · actual 50%/);
-    for (const [h,value] of [["15 min","24 checks"],["1 h","0.2 pp · 6 checks"],
-      ["3 h","1.5 pp · 2 checks"],["6 h","6.0 pp · 1 check"]]) {
+    for (const [h,value] of [["15 min","24 checks"],["1 h","0.2% · 6 checks"],
+      ["3 h","1.5% · 2 checks"],["6 h","6.0% · 1 check"]]) {
       assert.match(await score.locator(".line").filter({hasText:h}).innerText(),new RegExp(value));
     }
     if (process.env.SCORE_PNG) await host.screenshot({path:process.env.SCORE_PNG});
@@ -219,12 +225,12 @@ assert.equal(manifest.content_in_root,true);
       card.remove();
       document.body.prepend(card);
     });
-    assert.match(await score.innerText(),/6.0 pp · 1 check/);
-    assert.doesNotMatch(await score.innerText(),/actual|Checking/);
+    assert.match(await score.innerText(),/6.0% · 1 check/);
+    assert.doesNotMatch(await score.innerText(),/actual|expected/);
     await page.evaluate(() => card.setConfig({...longConfig,minutes:5}));
-    assert.doesNotMatch(await text(),/Mean absolute/);
+    assert.doesNotMatch(await text(),/Usually off/);
     await page.evaluate(() => card.setConfig({...longConfig,remember_errors:false}));
-    assert.doesNotMatch(await text(),/Mean absolute/);
+    assert.doesNotMatch(await text(),/Usually off/);
     await page.evaluate(() => {
       const key = card.score.key;
       localStorage.setItem(key,"malformed");
@@ -234,13 +240,13 @@ assert.equal(manifest.content_in_root,true);
       advance(1,{reserve:11});
       advance(1,{reserve:10});
     });
-    assert.doesNotMatch(await text(),/1 h\s+[0-9.]+ pp/);
+    assert.doesNotMatch(await text(),/1 h\s+[0-9.]+% ·/);
     await page.evaluate(() => {
       advance(1,{grid:"on"});
       localStorage.setItem(card.score.key,JSON.stringify({15:Array(99).fill(1),60:[-1,null,101,"2"],180:{}}));
       card.setConfig(longConfig);
     });
-    assert.match(await text(),/1.0 pp · 96 checks/);
+    assert.match(await text(),/1.0% · 96 checks/);
     assert.doesNotMatch(await score.innerText(),/1 h/);
     await page.evaluate(() => {
       localStorage.clear();
@@ -259,7 +265,7 @@ assert.equal(manifest.content_in_root,true);
       restoreClock();
       card.setConfig(config);
     });
-    assert.doesNotMatch(await text(),/Mean absolute error/);
+    assert.doesNotMatch(await text(),/Usually off by/);
     await page.waitForTimeout(100);
     if (process.env.CARD_PNG) await page.locator(type).screenshot({path:process.env.CARD_PNG});
     await page.evaluate(() => {

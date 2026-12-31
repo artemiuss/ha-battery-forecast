@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.19.0
+
+- Fold the ±20% load, the projected charge and the forecast checks of the Battery Forecast card into **Details**.
+- Leave out the time to full while the grid is off and the battery is not charging.
+- Use plainer words for the forecast checks.
+
+[Compare with v0.18.0](https://github.com/artemiuss/ha-battery-forecast/compare/v0.18.0...v0.19.0)
+
 ## v0.18.0
 
 - Fix the battery shortfall notification stopping after about three hours of an outage. It checked about 50 times a minute instead of once and reached Home Assistant's limit for repeats. If you use the notification, import the blueprint again and reload automations.
