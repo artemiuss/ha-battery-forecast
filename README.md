@@ -204,9 +204,9 @@ On one installation, 14 completed charges gave a mean absolute error of **7.6 mi
 
 ## Upgrade and rollback
 
-The offline setup page is optional. Existing installations can keep their current configuration. The example files are unchanged from v0.2.0.
+The offline setup page is optional. Existing installations can keep their current configuration.
 
-Back up your package and dashboard YAML. Compare the new package with your installed copy and carry forward your entity IDs and calibration. Replace the file in place, check the configuration and restart Home Assistant. Compare the estimates with the example above. To revert, restore the previous package and card, validate and restart. Keep the original helper IDs.
+Back up your package and dashboard YAML. Compare the new package with your installed copy and carry forward your entity IDs and calibration. `capacity_wh` and `loss` are now under `variables` of **Inverter Battery Runtime**. The [shortfall notification](docs/notification.md) needs that version for exact load advice. Replace the file in place, check the configuration and restart Home Assistant. Compare the estimates with the example above. To revert, restore the previous package and card, validate and restart. Keep the original helper IDs.
 
 ## Verification
 

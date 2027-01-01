@@ -140,9 +140,11 @@ function generate() {
   for (const [id, label, initial, min, max] of constants) {
     const raw = value("#" + id), n = Number(raw);
     check(raw && n >= min && n <= max, label + " must be between " + min + " and " + max + ".");
-    const pattern = "set " + id + " = " + initial + " %}";
-    check(files[pkg].includes(pattern), "Unexpected package version.");
-    files[pkg] = files[pkg].replace(pattern, "set " + id + " = " + n + " %}");
+    // The runtime sensor keeps its two values under variables, the others are set in a template.
+    const [before, after] = [["set " + id + " = ", " %}"], [id + ": ", "\n"]]
+      .find(([before, after]) => files[pkg].includes(before + initial + after)) ?? [];
+    check(before, "Unexpected package version.");
+    files[pkg] = files[pkg].replace(before + initial + after, before + n + after);
   }
   return files;
 }

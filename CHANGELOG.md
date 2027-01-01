@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix the load advice in the battery shortfall notification. It could suggest a load that is still too high or call an achievable target impossible. Import the blueprint again and update `battery_forecast.yaml`, where `capacity_wh` and `loss` moved to `variables`. The blueprint also works with an older file, but rounds the advice down.
+
 ## v0.19.2
 
 - Use the Home Assistant font. On Windows the card used the system font next to cards in Roboto.

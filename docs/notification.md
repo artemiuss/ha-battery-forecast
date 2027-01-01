@@ -10,7 +10,7 @@ This optional automation blueprint warns you during a scheduled outage when the 
 
 ## Set it up
 
-You need Home Assistant 2026.11.3 or newer, the sensors from [battery_forecast.yaml](../battery_forecast.yaml) and the [Yasno Outages](https://github.com/denysdovhan/ha-yasno-outages) integration.
+You need Home Assistant 2026.11.3 or newer, the sensors from the current [battery_forecast.yaml](../battery_forecast.yaml) and the [Yasno Outages](https://github.com/denysdovhan/ha-yasno-outages) integration.
 
 1. Open **Settings > Automations & scenes > Blueprints** and choose **Import blueprint**.
 2. Paste `https://github.com/artemiuss/ha-battery-forecast/blob/main/battery_shortfall_notification.yaml`.
@@ -27,7 +27,7 @@ You need Home Assistant 2026.11.3 or newer, the sensors from [battery_forecast.y
 | Repeat when the shortfall grows by | 30 minutes by default |
 | Notification action | Required. Nothing is sent without it |
 
-To write your own text, use `outage.short` (minutes), `outage.until` (time), `outage.load` and `outage.limit` (watts) and `outage.open`, which is true when the return time is only the earliest possible one.
+To write your own text, use `outage.short` (minutes), `outage.until` (time), `outage.load` and `outage.limit` (watts, `0` when no load is low enough) and `outage.open`, which is true when the return time is only the earliest possible one.
 
 ## When it notifies
 
@@ -41,6 +41,7 @@ For the first 30 minutes after midnight in Kyiv it also stays silent unless a sc
 
 ## Limitations
 
+- **Reducing the load alone is not enough** means that even the 50 W minimum draw of the forecast would empty the battery too early. This needs the unrounded energy from **Inverter Battery Runtime**. With an older `battery_forecast.yaml`, where that sensor has no `usable_wh` attribute, the blueprint still works from the rounded runtime. It then suggests a slightly lower load and can call a target impossible when a load below about 50 W would just reach it.
 - If you change **Average load window**, change the **Average load** input too. Otherwise the suggested load is wrong.
 - After a restart, or after you edit the automation, it no longer knows what it has sent. You can get one more alert for the same outage. Reloading templates or other automations does not cause this.
 - If you turn the automation on during an outage, it starts with the next outage, restart or automation reload.

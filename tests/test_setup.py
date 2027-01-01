@@ -22,7 +22,9 @@ assert "states('sensor.inverter_load_power')" in pkg
 assert "states('sensor.inverter_load_power_'" in pkg
 assert "states('binary_sensor.utility')" in pkg
 assert "states('sensor.charge_power')" in pkg
-assert "set capacity_wh = 12000" in pkg and "set knee = 90" in pkg
+runtime = next(row for row in config["template"][0]["sensor"] if row["name"] == "Inverter Battery Runtime")
+assert runtime["variables"] == {"capacity_wh": 12000, "loss": 1.07} and "set knee = 90" in pkg
+assert "input_number.reserve" in runtime["attributes"]["usable_wh"]
 card = yaml.safe_load(custom["card.yaml"])
 assert "input_number.reserve" in card["cards"][0]["content"]
 assert "sensor.inverter_load_power" in custom["android-widget.jinja"]

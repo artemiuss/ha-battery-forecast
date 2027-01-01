@@ -80,9 +80,17 @@ template:
         icon: mdi:battery-clock-outline
         device_class: duration
         unit_of_measurement: h
+        variables:
+          capacity_wh: 14400
+          loss: 1.07
+        # Unrounded inputs of the optional shortfall notification.
+        attributes:
+          usable_wh: >-
+            {% set soc = states('sensor.inverter_battery') | float(none) %}
+            {% set reserve = states('number.inverter_battery_shutdown_soc') | float(none) %}
+            {{ capacity_wh * ([soc - reserve, 0] | max) / 100 if soc is number and reserve is number else none }}
+          loss: "{{ loss }}"
         state: >-
-          {% set capacity_wh = 14400 %}
-          {% set loss = 1.07 %}
           {% set window = states('input_select.inverter_runtime_avg_window').split(' ')[0] %}
           {% set load = states('sensor.inverter_load_power_' ~ window ~ 'm_avg') | float(none) %}
           {% set soc = states('sensor.inverter_battery') | float(none) %}
