@@ -8,6 +8,7 @@
 - Show the right cutoff time in the Markdown card (`card.yaml`) when the clocks change before the cutoff. Copy the new card to get the fix.
 - Name the date of a midnight return time in the shortfall notification on the day the clocks go forward.
 - Show **Full** only at 100% charge. With a taper time of zero the card said so from the start of the taper, and the package sensor reported zero minutes. They now show **No taper time set** and no estimate.
+- Keep **at least** in the shortfall notification when an outage reaches midnight in Kyiv after a clock change and Home Assistant uses another time zone. Import the blueprint again to get the fixes of the notification.
 
 ## v0.19.2
 
