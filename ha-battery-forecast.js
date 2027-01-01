@@ -1067,6 +1067,8 @@
     return kyivDay.format(now - 1800000) !== day || (slotEnd <= now && kyivDay.format(slotEnd - 1) !== day);
   }
   const turning = {reason:"Waiting for the schedule to move to the new day."};
+  const uncovered = {reason:"The schedule does not cover the current time."};
+  const covers = electricity => electricity === "normal" || electricity === "outage";
   function scheduledReturn(hass, id, now, gridOn = false) {
     const device = hass.entities?.[id]?.device_id;
     const read = key => {
@@ -1083,6 +1085,7 @@
     if (today === "waiting_for_schedule") return {reason:"Today's schedule is not published yet."};
     if (today !== "schedule_applies" && today !== "no_outages") return {reason:"Today's schedule status is unknown."};
     if (gridOn) return nextOutage(read,hass.states[id],now);
+    if (!covers(electricity)) return tomorrow !== "schedule_applies" && dayTurning(hass.states[id],now) ? turning : uncovered;
     // Outside a planned outage both times describe the next one. The sensors
     // refresh every 15 minutes by default, so also accept an outage that has just begun.
     const start = Date.parse(read("next_planned_outage")), end = Date.parse(read("next_connectivity"));
@@ -1106,8 +1109,7 @@
     if (!next || !back) return {reason:"Schedule unavailable. Check the Yasno Outages sensors."};
     const electricity = sensor.state, tomorrow = read("status_tomorrow"), turns = dayTurning(sensor,now);
     if (turns && tomorrow !== "schedule_applies") return turning;
-    if (electricity !== "normal" && electricity !== "outage")
-      return {reason:"The schedule does not cover the current time."};
+    if (!covers(electricity)) return uncovered;
     const start = Date.parse(next), end = Date.parse(back);
     const day = time => kyivDay.format(time), today = day(now);
     const lag = {reason:"Waiting for the schedule sensors to refresh."};

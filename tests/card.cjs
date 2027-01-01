@@ -732,6 +732,11 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await schedule(noon,next),/No outage is scheduled now/);
     assert.match(await schedule("2026-12-30T14:05:00Z",next),/Power planned back at\s+20:00\s+in 3 h 55 min/);
     assert.match(await schedule("2026-12-30T16:00:00Z"),/scheduled return time has passed/);
+    // Without a schedule entry for now, its times prove nothing. The grid state makes no difference.
+    for (const electricity of ["unknown","emergency"])
+      for (const grid of ["off","on"])
+        assert.match(await schedule("2026-12-30T14:05:00Z",{...next,electricity},{values:{grid}}),
+          /^Outage schedule\s+The schedule does not cover the current time\.$/);
 
     // Days are published separately and end at midnight in Kyiv.
     const midnight = {next_connectivity:"2026-12-30T22:00:00+00:00"};
