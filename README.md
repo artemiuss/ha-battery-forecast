@@ -70,7 +70,7 @@ An error sensor stays `unknown` until a check completes with the current window,
 
 - Checks run only while the grid is off and the battery is discharging. Without outages there are no results. A 6 hour result needs six uninterrupted hours.
 - Each prediction uses only readings available when it starts and stays fixed. The first sample within 60 seconds after the deadline is the result. Checks for one horizon never overlap.
-- A restart, a template reload, a grid change, charging, an invalid reading, rising charge, a changed reserve or more than 90 seconds between samples discards unfinished checks. Nothing is filled in afterwards. Time when Home Assistant was off or readings were unavailable was not observed.
+- A restart, a template reload, a grid change, charging, an invalid reading, rising charge, a changed reserve (even if restored at once) or more than 90 seconds between samples discards unfinished checks. Nothing is filled in afterwards. Time when Home Assistant was off or readings were unavailable was not observed.
 - Completed checks tend to come from steady discharge, so the error can look better than it would across all outages. Compare `interrupted` with the number of completed checks.
 - Home Assistant and the inverter connection need backup power. If a sensor silently repeats an old value, the recorder cannot tell. Sensors that report whole percentages limit the precision of each result.
 - Home Assistant saves restored sensors every 15 minutes and on a normal shutdown. A crash or power loss can lose results completed since the last save.

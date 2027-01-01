@@ -9,6 +9,7 @@
 - Name the date of a midnight return time in the shortfall notification on the day the clocks go forward.
 - Show **Full** only at 100% charge. With a taper time of zero the card said so from the start of the taper, and the package sensor reported zero minutes. They now show **No taper time set** and no estimate.
 - Keep **at least** in the shortfall notification when an outage reaches midnight in Kyiv after a clock change and Home Assistant uses another time zone. Import the blueprint again to get the fixes of the notification.
+- Discard forecast checks of the recorder when the reserve changes and returns between two samples. Update `battery_forecast_recorder.yaml` to get the fix.
 
 ## v0.19.2
 
