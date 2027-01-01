@@ -127,7 +127,7 @@ actions:
               {% set hours, watts, left = hours | float, watts | float, (end - t) / 3600 %}
               {% if is_state(grid, 'off') and hours >= 0 and watts > 0 and left > 0
                     and is_state(status_today, 'schedule_applies')
-                    and has_value(electricity) and (is_state(electricity, 'outage') or (start <= t and start < end))
+                    and (is_state(electricity, 'outage') or (is_state(electricity, 'normal') and start <= t and start < end))
                     and (tomorrow == 'schedule_applies' or (last == today and not stale)) %}
                 {% set usable = state_attr(runtime, 'usable_wh') | float(none) %}
                 {% set loss = state_attr(runtime, 'loss') | float(none) %}

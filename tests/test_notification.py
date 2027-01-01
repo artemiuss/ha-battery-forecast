@@ -223,7 +223,7 @@ async def silent(house):
         "outside the planned hours": {"electricity": "normal"},
         "unscheduled, next outage today": {"electricity": "normal", "next_outage": kyiv(18, 30)},
         **{f"electricity {value}": {"electricity": value, "next_outage": kyiv(17, 55)}
-           for value in ("unavailable", "unknown")},
+           for value in ("unavailable", "unknown", "emergency")},
         "return time passed": {"end": kyiv(17, 59)},
         "return time unknown": {"next_connectivity": "unknown", "end": None},
         "tomorrow's part unconfirmed": {"end": kyiv(4, day=16)},
