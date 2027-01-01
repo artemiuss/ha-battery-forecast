@@ -140,7 +140,7 @@ actions:
                   {% set reachable = limit >= 50 %}
                 {% endif %}
                 {{ {'short': ((left - hours) * 60) | round | int,
-                    'until': end | timestamp_custom('%H:%M' if end < as_timestamp(today_at()) + 86400 else '%H:%M on %d %b'),
+                    'until': end | timestamp_custom('%H:%M' if end | timestamp_custom('%j') == now().strftime('%j') else '%H:%M on %d %b'),
                     'open': close % 86400 == 0 and (stale or last != today or tomorrow not in ['schedule_applies', 'no_outages']),
                     'load': watts | round | int,
                     'limit': (limit / 10) | int * 10 if reachable else 0} }}

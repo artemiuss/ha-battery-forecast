@@ -406,6 +406,9 @@ async def clock_change(house):
         await house.run(5, 30)
         assert len(house.calls) == 1 and "about 0 h 30 min before" in house.calls[0], house.calls
         assert "at least until then" in house.calls[0], house.calls
+        # Midnight belongs to the next day, which begins 23 or 25 hours after this one.
+        until = f"00:00 on {end:%d %b}" if zone == "Europe/Kyiv" else f"{end.astimezone(UTC):%H:%M}"
+        assert f"before {until}. " in house.calls[0], house.calls
         # The clocks change after the current slot. Only the Home Assistant zone can tell.
         if zone == "Europe/Kyiv":
             eve = {**date, "day": date["day"] - 1}

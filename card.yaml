@@ -11,7 +11,7 @@ cards:
       {% set m = (h*60) | round(0) | int %}
       {{ 'Backup if power fails' if g == 'on' else 'Remaining backup' }} **{{ m // 60 }} h {{ '%02d' | format(m % 60) }} min**
 
-      Estimated cutoff **{{ (now() + timedelta(minutes=m)).strftime('%a %d %b, %H:%M') }}**
+      Estimated cutoff **{{ (as_timestamp(now()) + m * 60) | timestamp_custom('%a %d %b, %H:%M') }}**
 
       {{ w }} min average **{{ states('sensor.inverter_load_power_' ~ w ~ 'm_avg') | float(0) | round(0) }} W** · Reserve **{{ states('number.inverter_battery_shutdown_soc') }}%**
       {% else %}Waiting for inverter data{% endif %}
