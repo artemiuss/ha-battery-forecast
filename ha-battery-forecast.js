@@ -1327,9 +1327,10 @@
     if (c.outage_schedule)
       body.append(schedulePanel(h,c,{soc,reserve,watts,runtime},grid === "on"));
     // "Not charging" says nothing new while the grid is off.
-    if (grid === "on" || full > 0 || power === null)
+    if (grid === "on" || (full !== null && soc < 100) || power === null)
       body.append(group("line",node("small","Time to full"),node("b",full === null ?
-        (power === null ? "Unavailable" : "Not charging") : full === 0 ? "Full" : duration(full))));
+        (power === null ? "Unavailable" : "Not charging") : soc === 100 ? "Full" :
+        full > 0 ? duration(full) : "No taper time set")));
     const details = watts > 0 && runtime * 60 >= 1 ?
       [scenarios(watts,soc-reserve,c),projection(soc,reserve,runtime)] : [];
     const score = assess(card,soc,reserve,rate,grid === "off" && power > 0 && watts > 0 &&

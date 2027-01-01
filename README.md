@@ -194,7 +194,7 @@ homeassistant:
 
 Runtime in hours is usable watt-hours divided by average load including losses. The example uses **14,400 Wh**, a **1.07** power multiplier and a 50 W floor. Select a short window to see recent changes or a longer one to smooth brief loads. Generation and future changes in load are excluded. Missing inputs suppress the estimate. A sensor that keeps reporting an old number can still give a misleading result.
 
-Time to full uses a measured **157 Wh per percentage point**, a **1.15** correction below **93%** and a **13 minute** tail above that point. Replace these values with observations from your own battery. The model assumes charge power above 50 W. The grid timestamp records the first observed state and later transitions. Changes while Home Assistant is offline cannot be timed precisely.
+Time to full uses a measured **157 Wh per percentage point**, a **1.15** correction below **93%** and a **13 minute** tail above that point. With a tail of zero there is no estimate above that point. Replace these values with observations from your own battery. The model assumes charge power above 50 W. The grid timestamp records the first observed state and later transitions. Changes while Home Assistant is offline cannot be timed precisely.
 
 ## Checks
 

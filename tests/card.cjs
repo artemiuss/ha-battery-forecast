@@ -154,7 +154,21 @@ assert.equal(manifest.content_in_root,true);
       },[grid,soc,power]);
       assert.equal((await text()).includes("Time to full"),visible,grid + soc + power);
     }
-    await page.evaluate(() => { card.hass = ha; });
+    // Only a measured 100% is full, even without a taper time.
+    for (const [grid,soc,power,tail_min,label] of [["on",93,-500,0,"No taper time set"],["on",99,-500,0,"No taper time set"],
+      ["off",93,-500,0,"No taper time set"],["on",100,-500,0,"Full"],["on",100,0,0,"Full"],["on",93,0,0,"Not charging"],
+      ["on",92,-500,0,"0 h 22 min"],["on",93,-500,13,"0 h 13 min"]]) {
+      await page.evaluate(([grid,soc,power,tail_min]) => {
+        const states = {...ha.states};
+        for (const [key,value] of Object.entries({grid,soc,power}))
+          states[config[key]] = {...states[config[key]],state:String(value)};
+        card.setConfig({...config,minutes:0,tail_min,knee:93});
+        card.hass = {...ha,states};
+      },[grid,soc,power,tail_min]);
+      assert.equal((/Time to full\s+(.+)/.exec(await text()) ?? [])[1],label,[grid,soc,power,tail_min].join());
+    }
+    await page.evaluate(() => { card.setConfig(config); card.hass = ha; });
+    await page.locator(type).getByText("15 min average").waitFor();
     assert.match(await scenarios.innerText(),/\+20% load · 864 W\s+10 h 17 min/);
     assert.match(await scenarios.innerText(),/−20% load · 576 W\s+15 h 25 min/);
     // Render the shipped component at a narrow viewport in both color schemes.

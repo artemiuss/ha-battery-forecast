@@ -78,6 +78,20 @@ async def run(directory):
     assert full.async_render() is None
     print("PASS cutoff, unavailable load and no charging")
 
+    # The setup page permits a taper time of zero. Only a measured 100% is full.
+    row = next(row for row in package["template"][0]["sensor"] if row["name"] == "Inverter Battery Time to Full")
+    no_taper = Template(row["state"].replace("set tail_min = 13", "set tail_min = 0"), hass)
+    put(grid, "on")
+    put(power, "-500")
+    for value, expected, shown in (("92", 22, "Full in 0h 22m"), ("93", None, "No estimate"),
+                                   ("99", None, "No estimate"), ("100", 0, "Fully charged")):
+        put(soc, value)
+        assert no_taper.async_render() == expected, (value, no_taper.async_render())
+        put("sensor.inverter_battery_time_to_full", str(no_taper.async_render()))
+        assert summary.async_render() == shown, (value, summary.async_render())
+    put(soc, "76")
+    print("PASS no time to full without a taper time")
+
     put("sensor.inverter_battery_runtime", str(runtime.async_render(calibration)))
     put(grid, "off")
     put("input_select.backup_last_grid", "off")
