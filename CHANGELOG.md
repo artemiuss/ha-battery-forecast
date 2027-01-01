@@ -4,6 +4,7 @@
 
 - Fix the load advice in the battery shortfall notification. It could suggest a load that is still too high or call an achievable target impossible. Import the blueprint again and update `battery_forecast.yaml`, where `capacity_wh` and `loss` moved to `variables`. The blueprint also works with an older file, but rounds the advice down.
 - Show no return time while the grid is off and the Yasno **Electricity** sensor is `unknown`. The card now says that the schedule does not cover the current time, as it does with the grid on.
+- Keep a long outage in the 30-day and all-time records when a short one follows in the same hour at the edge of the seven-day history.
 
 ## v0.19.2
 
