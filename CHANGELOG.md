@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.19.3
 
 - Fix the load advice in the battery shortfall notification. It could suggest a load that is still too high or call an achievable target impossible. Import the blueprint again and update `battery_forecast.yaml`, where `capacity_wh` and `loss` moved to `variables`. This file is tested with Home Assistant 2026.11.3 and newer. The blueprint also works with an older file, but rounds the advice down.
 - Show no return time while the grid is off and the Yasno **Electricity** sensor is `unknown`. The card now says that the schedule does not cover the current time, as it does with the grid on. The notification also stays silent unless **Electricity** is `normal` or `outage`.
@@ -10,6 +10,8 @@
 - Show **Full** only at 100% charge. With a taper time of zero the card said so from the start of the taper, and the package sensor reported zero minutes. They now show **No taper time set** and no estimate.
 - Keep **at least** in the shortfall notification when an outage reaches midnight in Kyiv after a clock change and Home Assistant uses another time zone. Import the blueprint again to get the fixes of the notification.
 - Discard forecast checks of the recorder when the reserve changes and returns between two samples. Update `battery_forecast_recorder.yaml` to get the fix.
+
+[Compare with v0.19.2](https://github.com/artemiuss/ha-battery-forecast/compare/v0.19.2...v0.19.3)
 
 ## v0.19.2
 
