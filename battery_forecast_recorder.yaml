@@ -18,6 +18,10 @@ template:
         id: grid
         entity_id: binary_sensor.inverter_grid
         to: ~
+      - trigger: state
+        id: reserve
+        entity_id: number.inverter_battery_shutdown_soc
+        to: ~
       - trigger: template
         id: stopped
         value_template: >-
@@ -74,7 +78,8 @@ template:
                   'error': (check.predicted - soc) | round(2), 'settings': check.settings}]}) %}
                 {% set check = none %}
               {% endif %}
-              {% if not check and valid and watts is number and watts > 0 %}
+              {# Moving a slider changes the reserve many times. Start again with the next sample. #}
+              {% if not check and valid and trigger.id != 'reserve' and watts is number and watts > 0 %}
                 {% set predicted = soc - 100 * ([watts * loss, 50] | max) / capacity_wh * minutes / 60 %}
                 {% if predicted >= reserve %}
                   {% set check = {'due': t + minutes * 60, 'predicted': predicted | round(2), 'settings': settings} %}

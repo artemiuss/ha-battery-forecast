@@ -180,6 +180,55 @@ async def interruptions(house):
         await house.tick(seconds)
         await dropped("observation gap", before)
     await house.set(grid="on")
+
+    # Raise the reserve 15 seconds after a sample and restore it 15 seconds later.
+    await fresh()
+    before = [house.interrupted(m) for m in HORIZONS]
+    house.clock.now += timedelta(seconds=15)
+    await house.set(reserve=20)
+    await dropped("reserve changed", before)
+    house.clock.now += timedelta(seconds=15)
+    await house.set(reserve=10)
+    await house.tick(30)
+    assert house.pending["15"]["due"] == int(house.clock.now.timestamp()) + 900, "a new check starts with the next sample"
+    for _ in range(14):
+        await house.tick()
+    await dropped("reserve changed", before)  # the original deadline passes without a result
+    await house.set(grid="on")
+    # Both changes can arrive before the first one is handled.
+    await fresh()
+    before = [house.interrupted(m) for m in HORIZONS]
+    house.put(reserve=20)
+    house.put(reserve=10)
+    await house.hass.async_block_till_done()
+    await dropped("reserve changed", before)
+    await house.set(grid="on")
+    # The same value in another form, new attributes or a new entity are no change.
+    await fresh()
+    before = [house.interrupted(m) for m in HORIZONS]
+    pending = copy.deepcopy(house.pending)
+    house.hass.states.async_set(RESERVE, "10", {"friendly_name": "Reserve"})
+    await house.hass.async_block_till_done()
+    await house.set(reserve="10.0")
+    await house.set(reserve=10)
+    await house.tick(30)
+    assert house.pending == pending and [house.interrupted(m) for m in HORIZONS] == before
+    # An unavailable reserve is an invalid reading. Its return is no second interruption.
+    await house.set(reserve="unavailable")
+    await dropped("invalid reading or no discharge", before)
+    await house.set(reserve=10)
+    await house.tick(30)
+    await dropped("invalid reading or no discharge", before)
+    assert set(house.pending) == {"15", "60", "180", "360"}
+    before = [house.interrupted(m) for m in HORIZONS]
+    house.hass.states.async_remove(RESERVE)
+    await house.hass.async_block_till_done()
+    await dropped("invalid reading or no discharge", before)
+    await house.set(reserve=10)
+    await house.tick(30)
+    await dropped("invalid reading or no discharge", before)
+    assert set(house.pending) == {"15", "60", "180", "360"}
+    await house.set(grid="on")
     print("PASS brief and long interruptions, gaps and clock changes discard checks")
 
     # A sample more than 60 seconds after the deadline is not a result.
