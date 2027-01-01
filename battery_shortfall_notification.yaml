@@ -129,11 +129,21 @@ actions:
                     and is_state(status_today, 'schedule_applies')
                     and has_value(electricity) and (is_state(electricity, 'outage') or (start <= t and start < end))
                     and (tomorrow == 'schedule_applies' or (last == today and not stale)) %}
+                {% set usable = state_attr(runtime, 'usable_wh') | float(none) %}
+                {% set loss = state_attr(runtime, 'loss') | float(none) %}
+                {% if usable is number and loss is number and loss > 0 %}
+                  {# The forecast never assumes a battery draw below 50 W. #}
+                  {% set limit, reachable = usable / loss / left, usable / 50 >= left %}
+                {% else %}
+                  {# An older battery_forecast.yaml has only the runtime, rounded to 0.01 h. Assume the least. #}
+                  {% set limit = watts * ([hours - 0.005, 0] | max) / left %}
+                  {% set reachable = limit >= 50 %}
+                {% endif %}
                 {{ {'short': ((left - hours) * 60) | round | int,
                     'until': end | timestamp_custom('%H:%M' if end < as_timestamp(today_at()) + 86400 else '%H:%M on %d %b'),
                     'open': close % 86400 == 0 and (stale or last != today or tomorrow not in ['schedule_applies', 'no_outages']),
                     'load': watts | round | int,
-                    'limit': (watts * hours / left / 10) | int * 10} }}
+                    'limit': (limit / 10) | int * 10 if reachable else 0} }}
               {% else %}{{ {'short': 0} }}{% endif %}
         - variables:
             since: "{{ (since or as_timestamp(now()) | int) if outage.short >= needed else 0 }}"
@@ -142,7 +152,6 @@ actions:
             - variables:
                 needed: "{{ outage.short + growth }}"
                 since: 0
-                # Below 50 W the forecast assumes a constant draw.
                 message: >-
                   The battery may run out about {{ outage.short // 60 }} h {{ '%02d' | format(outage.short % 60) }} min before
                   {% if outage.open -%}
@@ -150,7 +159,7 @@ actions:
                   {%- else -%}
                     power is due back at {{ outage.until }}.
                   {%- endif %}
-                  {% if outage.limit >= 50 -%}
+                  {% if outage.limit -%}
                     Keep the average load under {{ outage.limit }} W to last until then. It is {{ outage.load }} W now.
                   {%- else -%}
                     Reducing the load alone is not enough.

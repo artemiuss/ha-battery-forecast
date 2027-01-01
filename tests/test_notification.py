@@ -427,6 +427,49 @@ async def floor(house):
     print("PASS no load advice below the 50 W floor")
 
 
+async def exact_energy(house):
+    """Read the shipped runtime sensor, whose state is rounded to 0.01 h."""
+    hass = house.hass
+    sensor, load = "sensor.inverter_battery_runtime", "sensor.inverter_load_power_15m_avg"
+    package = load_yaml(str(ROOT / "battery_forecast.yaml"))
+    row = next(row for row in package["template"][0]["sensor"] if row["name"] == "Inverter Battery Runtime")
+    hass.states.async_set("input_select.inverter_runtime_avg_window", "15 min")
+    hass.states.async_set("sensor.inverter_load_power", "720")
+    hass.states.async_set("number.inverter_battery_shutdown_soc", "10")
+    hass.states.async_set("sensor.inverter_battery", "11")
+    assert await async_setup_component(hass, "template", {"template": [{"sensor": [row]}]})
+    await house.settle()
+    house.configure(runtime=sensor, load=load)
+    await house.reload()
+    impossible = "Reducing the load alone is not enough."
+    # 144 Wh last at most 2.88 h (172.8 min), because the forecast never assumes less than 50 W.
+    for watts, minutes, runtime, advice in (
+        (3800, 180, "0.04", impossible),
+        (720, 168, "0.19", "Keep the average load under 40 W to last until then. It is 720 W now."),
+        (720, 172, "0.19", "Keep the average load under 40 W to last until then. It is 720 W now."),
+        (3800, 172, "0.04", "Keep the average load under 40 W to last until then. It is 3800 W now."),
+        (720, 173, "0.19", impossible),
+        (60, 173, "2.24", impossible),
+        (3800, 60, "0.04", "Keep the average load under 130 W to last until then. It is 3800 W now."),
+    ):
+        hass.states.async_set(load, str(watts))
+        await house.outage(end=kyiv(18, 5) + timedelta(minutes=minutes))
+        await house.run(5)
+        assert hass.states.get(sensor).state == runtime, hass.states.get(sensor)
+        assert len(house.calls) == 1 and house.calls[0].endswith(advice), (watts, minutes, house.calls)
+    # An older copy of the package has only the rounded state. Never suggest an impossible load.
+    house.configure()
+    await house.reload()
+    for watts, minutes, runtime, advice in (
+        (3800, 180, 0.04, impossible),
+        (720, 120, 0.19, "Keep the average load under 60 W to last until then. It is 720 W now."),
+    ):
+        await house.outage(load=watts, runtime=runtime, end=kyiv(18, 5) + timedelta(minutes=minutes))
+        await house.run(5)
+        assert len(house.calls) == 1 and house.calls[0].endswith(advice), (watts, minutes, house.calls)
+    print("PASS load advice on both sides of the longest possible runtime")
+
+
 async def reload(house):
     await house.outage()
     await house.run(5, 60)
@@ -481,7 +524,7 @@ async def main(directory):
             await house.start(grid="on")  # the unmodified file must load
             house.configure()
             await house.reload()
-            for check in (positive, silent, persistence, repeats, unstable, midnight, stale_day, clock_change, floor, reload, restart):
+            for check in (positive, silent, persistence, repeats, unstable, midnight, stale_day, clock_change, floor, exact_energy, reload, restart):
                 await check(house)
             await house.hass.config.async_set_time_zone("UTC")
             await midnight(house)

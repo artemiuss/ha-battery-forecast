@@ -26,7 +26,9 @@ async def run(directory):
     for row in package["template"][0]["sensor"]:
         SENSOR_YAML_SCHEMA(row)
         templates[row["name"]] = Template(row["state"], hass)
-    runtime = templates["Inverter Battery Runtime"]
+    row = next(row for row in package["template"][0]["sensor"] if row["name"] == "Inverter Battery Runtime")
+    runtime, calibration = templates["Inverter Battery Runtime"], row["variables"]
+    usable = Template(row["attributes"]["usable_wh"], hass)
     full = templates["Inverter Battery Time to Full"]
     status = templates["Last Grid Outage"]
     summary = templates["Inverter Battery Time"]
@@ -53,7 +55,8 @@ async def run(directory):
         put(f"sensor.inverter_load_power_{minutes}m_avg", str(watts))
         put(window, option)
         expected = round(9504 / (watts * 1.07), 2)
-        assert runtime.async_render() == expected
+        assert runtime.async_render(calibration) == expected
+        assert usable.async_render(calibration) == 9504
         print("PASS", option, expected, "hours")
 
     put(window, windows[0])
@@ -61,18 +64,18 @@ async def run(directory):
         put(soc, value)
         assert full.async_render() == expected
         print("PASS time to full at", value)
-    assert runtime.async_render() is None
+    assert runtime.async_render(calibration) is None and usable.async_render(calibration) is None
     put(soc, "5")
-    assert runtime.async_render() == 0
+    assert runtime.async_render(calibration) == 0 and usable.async_render(calibration) == 0
     put(soc, "76")
     put(load, "unknown")
-    assert runtime.async_render() is None
+    assert runtime.async_render(calibration) is None
     put(load, "720")
     put(power, "10")
     assert full.async_render() is None
     print("PASS cutoff, unavailable load and no charging")
 
-    put("sensor.inverter_battery_runtime", str(runtime.async_render()))
+    put("sensor.inverter_battery_runtime", str(runtime.async_render(calibration)))
     put(grid, "off")
     put("input_select.backup_last_grid", "off")
     yesterday = (datetime.now() - timedelta(days=1)).timestamp()

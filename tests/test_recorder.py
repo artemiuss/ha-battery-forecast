@@ -280,8 +280,9 @@ def read_only():
     steps = config["template"][0]["actions"]
     assert all(set(step) == {"variables"} for step in steps), "no actions may be called"
     assert steps[0]["variables"] == {"capacity_wh": 14400, "loss": 1.07}
-    package = (ROOT / "battery_forecast.yaml").read_text(encoding="utf-8")
-    assert "set capacity_wh = 14400" in package and "set loss = 1.07" in package
+    package = load_yaml(str(ROOT / "battery_forecast.yaml"))
+    runtime = next(row for row in package["template"][0]["sensor"] if row["name"] == "Inverter Battery Runtime")
+    assert steps[0]["variables"] == runtime["variables"], "both files must ship with the same calibration"
     names = {row["name"].lower().replace(" ", "_") for block in config["template"] for row in block["sensor"]}
     used = set(re.findall(r"\b(?:sensor|binary_sensor|number|input_select)\.[a-z0-9_]+", text))
     own = {entity for entity in used if entity.startswith("sensor.battery_forecast_")}
