@@ -4,12 +4,15 @@ import asyncio
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from homeassistant.components.automation.config import PLATFORM_SCHEMA as AUTOMATION
 from homeassistant.components.statistics.sensor import PLATFORM_SCHEMA as STATISTICS
 from homeassistant.components.template.sensor import SENSOR_YAML_SCHEMA
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.template import Template
+from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,6 +97,18 @@ async def run(directory):
     put(grid, "unavailable")
     assert "Waiting for inverter data" in markdown.async_render()
     print("PASS status transitions, dashboard and Android template")
+
+    # Kyiv changes its clocks at 01:00 UTC, two hours into this four-hour forecast.
+    put(grid, "off")
+    put("sensor.inverter_battery_runtime", "4")
+    await hass.config.async_set_time_zone("Europe/Kyiv")
+    for start, cutoff in (("2026-03-28T23:00+00:00", "Sun 29 Mar, 06:00"), ("2026-10-24T22:00+00:00", "Sun 25 Oct, 04:00"),
+                          ("2026-01-15T20:30+00:00", "Fri 16 Jan, 02:30")):
+        local = datetime.fromisoformat(start).astimezone(ZoneInfo("Europe/Kyiv"))
+        with patch.object(dt_util, "now", lambda time_zone=None, local=local: local):
+            shown = markdown.async_render()
+        assert f"Estimated cutoff **{cutoff}**" in shown, (start, shown)
+    print("PASS cutoff across clock changes")
     await hass.async_stop(force=True)
 
 
