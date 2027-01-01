@@ -42,7 +42,7 @@ For the first 30 minutes after midnight in Kyiv it also stays silent unless a sc
 ## Limitations
 
 - **Reducing the load alone is not enough** means that even the 50 W minimum draw of the forecast would empty the battery too early. This needs the unrounded energy from **Inverter Battery Runtime**. With an older `battery_forecast.yaml`, where that sensor has no `usable_wh` attribute, the blueprint still works from the rounded runtime. It then suggests a slightly lower load and can call a target impossible when a load below about 50 W would just reach it.
-- If you change **Average load window**, change the **Average load** input too. Otherwise the suggested load is wrong.
+- If you change **Average load window**, change the **Average load** input too. Otherwise the message names the wrong current load. With an older `battery_forecast.yaml` the suggested load is wrong too.
 - After a restart, or after you edit the automation, it no longer knows what it has sent. You can get one more alert for the same outage. Reloading templates or other automations does not cause this.
 - If you turn the automation on during an outage, it starts with the next outage, restart or automation reload.
 - The integration refreshes every 15 minutes by default and keeps its last schedule if Yasno cannot be reached. The blueprint cannot detect that. If this lasts more than 30 minutes past midnight in Kyiv, yesterday's status can be taken for today's and the alert may be wrong.

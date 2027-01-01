@@ -170,7 +170,7 @@ Enter your five source entities and check the calibration. Download the package,
 
 ## Install the YAML examples
 
-1. Back up your configuration. Download [battery_forecast.yaml](battery_forecast.yaml) into `config/packages/`. Use a new installation or resolve existing helpers with the same names first.
+1. Use Home Assistant 2026.11.3 or newer. Back up your configuration. Download [battery_forecast.yaml](battery_forecast.yaml) into `config/packages/`. Use a new installation or resolve existing helpers with the same names first.
 2. Merge this into the existing Home Assistant configuration. Keep a single `homeassistant` block. Skip this step if packages are already enabled.
 
 ```yaml
