@@ -7,6 +7,7 @@
 - Keep a long outage in the 30-day and all-time records when a short one follows in the same hour at the edge of the seven-day history.
 - Show the right cutoff time in the Markdown card (`card.yaml`) when the clocks change before the cutoff. Copy the new card to get the fix.
 - Name the date of a midnight return time in the shortfall notification on the day the clocks go forward.
+- Show **Full** only at 100% charge. With a taper time of zero the card said so from the start of the taper, and the package sensor reported zero minutes. They now show **No taper time set** and no estimate.
 
 ## v0.19.2
 

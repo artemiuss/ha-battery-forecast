@@ -114,7 +114,7 @@ template:
             {% if soc < knee %}
               {{ (correction * (knee - soc) * wh_per_percent * 60 / (-power) + tail_min) | round(0) }}
             {% else %}
-              {{ (tail_min * (100 - soc) / (100 - knee)) | round(0) }}
+              {{ (tail_min * (100 - soc) / (100 - knee)) | round(0) if tail_min > 0 else none }}
             {% endif %}
           {% else %}{{ none }}{% endif %}
       - name: Last Grid Outage
