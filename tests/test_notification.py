@@ -409,14 +409,34 @@ async def clock_change(house):
         # Midnight belongs to the next day, which begins 23 or 25 hours after this one.
         until = f"00:00 on {end:%d %b}" if zone == "Europe/Kyiv" else f"{end.astimezone(UTC):%H:%M}"
         assert f"before {until}. " in house.calls[0], house.calls
-        # The clocks change after the current slot. Only the Home Assistant zone can tell.
-        if zone == "Europe/Kyiv":
-            eve = {**date, "day": date["day"] - 1}
-            await house.outage(kyiv(22, **eve), slot_start=kyiv(20, **eve), slot_end=kyiv(0, **date), end=end,
+    print(f"PASS nights when the clocks change with Home Assistant in {zone}")
+
+
+async def later_change(house):
+    """The clocks change after the current slot, or only where Home Assistant is."""
+    hass, zone = house.hass, house.hass.config.time_zone
+    # Kyiv changes on 29 March and 25 October, New York on 8 March and 1 November.
+    for day, month in ((29, 3), (25, 10), (8, 3), (1, 11), (5, 4), (18, 10)):
+        midnight = kyiv(0, day=day, month=month)
+        eve = midnight - timedelta(days=1)  # Same wall clock. Python adds days to local time.
+        end = midnight + timedelta(days=1)
+        for hour, certain in ((0, False), (23, True)):
+            back = end if hour == 0 else midnight.replace(hour=hour)
+            await house.outage(eve.replace(hour=22), slot_start=eve.replace(hour=20), slot_end=midnight, end=back,
                                status_tomorrow=APPLIES)
             await house.run(5, 60)
-            assert len(house.calls) == 1 and f"before 00:00 on {end:%d %b}. Power is off at least" in house.calls[0], house.calls
-    print(f"PASS nights when the clocks change with Home Assistant in {zone}")
+            local = back.astimezone(ZoneInfo(zone))
+            today = house.clock.now.astimezone(ZoneInfo(zone)).date()
+            until = f"{local:%H:%M}" if local.date() == today else f"{local:%H:%M on %d %b}"
+            text = f"before power is due back at {until}. " if certain else f"before {until}. Power is off at least until then, "
+            assert len(house.calls) == 1 and text in house.calls[0], (zone, back, house.calls)
+    # A return time with the offset of Kyiv instead of UTC.
+    await house.outage(kyiv(20, day=28, month=3), slot_start=kyiv(20, day=28, month=3), slot_end=kyiv(0, day=29, month=3),
+                       status_tomorrow=APPLIES, runtime=13.08, end=None, next_connectivity="2026-03-30T00:00:00+03:00")
+    assert hass.states.get(IDS["electricity"]).attributes["event_end"] == "2026-03-29T00:00:00+02:00"
+    await house.run(5)
+    assert len(house.calls) == 1 and "Power is off at least until then" in house.calls[0], house.calls
+    print(f"PASS a clock change after the current slot with Home Assistant in {zone}")
 
 
 async def floor(house):
@@ -527,12 +547,15 @@ async def main(directory):
             await house.start(grid="on")  # the unmodified file must load
             house.configure()
             await house.reload()
-            for check in (positive, silent, persistence, repeats, unstable, midnight, stale_day, clock_change, floor, exact_energy, reload, restart):
+            for check in (positive, silent, persistence, repeats, unstable, midnight, stale_day, clock_change, later_change, floor, exact_energy, reload, restart):
                 await check(house)
             await house.hass.config.async_set_time_zone("UTC")
             await midnight(house)
             await stale_day(house)
             await clock_change(house)
+            await later_change(house)
+            await house.hass.config.async_set_time_zone("America/New_York")
+            await later_change(house)
         finally:
             await house.stop()
 

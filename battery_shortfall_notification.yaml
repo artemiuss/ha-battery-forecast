@@ -115,9 +115,16 @@ actions:
               {% set begun = state_attr(electricity, 'event_start') | as_datetime(slot) %}
               {% set change = ((as_timestamp(begun) - 3600) // 86400 + 1) * 86400 + 3600 %}
               {% set zone = begun.utcoffset().total_seconds() if t < change else offset %}
-              {# An outage can also end after a later clock change than the slot. #}
-              {% set shift = as_local(as_datetime(end)).utcoffset() - as_local(slot).utcoffset() %}
-              {% set close = end + offset + shift.total_seconds() %}
+              {# An outage can also end after a later clock change than the slot. Home Assistant may be in
+                 another zone, so look for the change itself: the last Sunday of March or October. #}
+              {% set ns = namespace(close=end + offset) %}
+              {% for month, shift in [(3, 3600), (10, -3600)] %}
+                {% set last = as_datetime(end).replace(month=month, day=31, hour=1, minute=0, second=0, microsecond=0) %}
+                {% if slot_end < as_timestamp(last) - last.isoweekday() % 7 * 86400 <= end %}
+                  {% set ns.close = end + offset + shift %}
+                {% endif %}
+              {% endfor %}
+              {% set close = ns.close %}
               {% set today = (t + zone) // 86400 %}
               {# After midnight the statuses can still describe yesterday and today. #}
               {% set stale = (t + zone) % 86400 < 1800 or (slot_end <= t and (slot_end - 1 + offset) // 86400 < today) %}
