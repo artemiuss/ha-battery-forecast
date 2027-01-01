@@ -577,9 +577,8 @@
       const linked = run && last.end === row.start && (whole || last.whole);
       if (!lost) run = null;
       else {
-        if (!linked) runs.push(run = {from:row.start,until:row.end,elapsed:0});
-        run.until = row.end;
-        run.elapsed += Math.max(0,1 - row.mean / nominal) * (row.end - row.start);
+        if (!linked) runs.push(run = []);
+        run.push({from:row.start,until:row.end,lost:Math.max(0,1 - row.mean / nominal) * (row.end - row.start)});
       }
       last = {end:row.end,whole};
     }
@@ -604,11 +603,24 @@
     }
     return entry.result;
   }
-  // Prefer the exact length where the recent history has the whole outage.
+  // Prefer the exact length where the recent history has the whole outage. Take
+  // its time out of the estimate and keep the rest, such as an earlier outage in
+  // the same hour. The grid was on before and after it, so the estimate ends there.
   function longestSince(time, records, spans) {
     const exact = spans.filter(s => !s.partial && !s.interrupted);
-    const rough = records.runs.filter(r => !exact.some(s => r.from < s.until && r.until > s.from));
-    return [...spans,...rough.map(r => ({...r,rough:true}))].filter(s => s.until > time)
+    const rough = records.runs.flatMap(hours => {
+      const parts = [];
+      let part = null;
+      for (const {from,until,lost} of hours) {
+        const known = exact.map(s => Math.min(until,s.until) - Math.max(from,s.from)).filter(ms => ms > 0);
+        if (!part) parts.push(part = {from,until,elapsed:0,rough:true});
+        part.until = until;
+        part.elapsed += Math.max(0,known.reduce((left,ms) => left - ms,lost));
+        if (known.length) part = null;
+      }
+      return parts;
+    });
+    return [...spans,...rough].filter(s => s.until > time)
       .reduce((a,b) => a && a.elapsed >= b.elapsed ? a : b,null);
   }
 
@@ -815,7 +827,7 @@
       if (!records) return [node("small","No long-term statistics for the grid frequency sensor.","warn")];
       const month = end - 30 * 86400000, recent = longestSince(month,records,stats.spans);
       // The same outage needs only one row.
-      const both = records.since < month && longest && recent?.from === longest.from;
+      const both = records.since < month && longest && recent === longest;
       if (both) week.firstChild.firstChild.data = "Longest in 7 and 30 days";
       return [[month,"Longest in 30 days"],[records.since,"Longest on record"]]
         .filter(([time],i) => i || (records.since < month && !both)).map(([time,label]) => {

@@ -328,7 +328,56 @@ const type = "ha-grid-outages";
     await records.getByText("Records since Nov 1, 2025").waitFor();
     assert.match(await records.innerText(),/Longest in 7 and 30 days · Dec 29\s+7 h 00 min\s+Longest on record · Nov 1, 2025\s+about 10 h 00 min/);
     assert.match(await records.innerText(),/Longest in 7 and 30 days · Dec 29\s+7 h 00 min/);
-    await page.evaluate(() => { delete config.grid_frequency; });
+    // Statistics and the exact history can each hold a different part of an hour.
+    const longest = async (now,outages,grid) => {
+      await page.evaluate(([now,outages,grid]) => {
+        window.saved ??= {clock,callApi:ha.callApi,callWS:ha.callWS,config:ha.config};
+        const hour = 3600000, first = Date.parse("2025-12-01T00:00:00Z");
+        clock = Date.parse(now);
+        const start = clock - 7 * 24 * hour, off = outages.map(pair => pair.map(Date.parse));
+        const stats = Array.from({length:Math.floor((clock-first) / hour)},(_,i) => {
+          const from = first + i*hour, until = from + hour;
+          const lost = off.reduce((ms,[a,b]) => ms + Math.max(0,Math.min(b,until) - Math.max(a,from)),0) / hour;
+          return {start:from,end:until,mean:50*(1-lost),min:lost ? 0 : 49.9,max:lost < 1 ? 50.1 : 0};
+        });
+        ha.callWS = async () => ({[config.grid_frequency]:stats});
+        // Like Recorder, begin with the state at the start of the seven days.
+        const events = (grid ?? off.flatMap(([a,b]) => [[a,"off"],[b,"on"]])).map(([at,state]) => [Date.parse(at) || at,state]);
+        const before = events.filter(([at]) => at <= start).at(-1)?.[1] ?? "on";
+        ha.callApi = async () => [[[start,before],...events.filter(([at]) => at > start)]
+          .map(([at,state]) => ({entity_id:config.grid,state,last_changed:new Date(at).toISOString()}))];
+        ha.config = {...ha.config,time_zone:"UTC"};
+        ha.connection = {};
+        card.setConfig(config);
+      },[now,outages,grid]);
+      await records.getByText("Records since Dec 1, 2025").waitFor();
+      return page.evaluate(() => [...card.shadowRoot.querySelectorAll(".records .line")]
+        .filter(el => el.textContent.startsWith("Longest")).map(el => el.firstChild.textContent + " | " + el.lastChild.textContent));
+    };
+    const week = length => "Longest in 7 days · Jan 1 | " + length;
+    const older = (length,day = "Jan 1") => ["Longest in 30 days · " + day + " | " + length,"Longest on record · " + day + " | " + length];
+    const boundary = [["2026-01-01T03:00Z","2026-01-01T09:05Z"],["2026-01-01T09:25Z","2026-01-01T09:45Z"]];
+    // A short outage just inside the seven days must not hide a long one just before them.
+    assert.deepEqual(await longest("2026-01-08T09:15Z",boundary),[week("0 h 20 min"),...older("about 6 h 05 min")]);
+    assert.deepEqual(await longest("2026-01-08T10:15Z",boundary),older("about 6 h 25 min"));
+    // The long one reaches into the seven days.
+    assert.deepEqual(await longest("2026-01-08T09:15Z",[["2026-01-01T03:00Z","2026-01-01T10:05Z"],["2026-01-01T10:25Z","2026-01-01T10:45Z"]]),
+      [week("0 h 50 min"),...older("about 7 h 05 min")]);
+    // With the whole history the exact length wins.
+    assert.deepEqual(await longest("2026-01-07T09:15Z",boundary),["Longest in 7 and 30 days · Jan 1 | 6 h 05 min",
+      "Longest on record · Jan 1 | 6 h 05 min"]);
+    // The grid sensor was offline during most of the long outage.
+    assert.deepEqual(await longest("2026-01-07T09:15Z",boundary,[["2026-01-01T03:00Z","off"],["2026-01-01T04:00Z","unavailable"],
+      ["2026-01-01T09:05Z","on"],["2026-01-01T09:25Z","off"],["2026-01-01T09:45Z","on"]]),[week("1 h 00 min"),...older("about 6 h 05 min")]);
+    // An exact outage begins and ends with the grid on, so it separates what came before and after.
+    assert.deepEqual(await longest("2026-01-07T09:15Z",[["2026-01-01T00:00Z","2026-01-01T05:10Z"],["2026-01-01T05:20Z","2026-01-01T05:40Z"],
+      ["2026-01-01T05:50Z","2026-01-01T10:00Z"]],[["2025-12-31T23:50Z","unavailable"],["2026-01-01T05:15Z","on"],["2026-01-01T05:20Z","off"],
+      ["2026-01-01T05:40Z","on"],["2026-01-01T05:45Z","unavailable"],["2026-01-01T10:10Z","on"]]),[week("0 h 20 min"),...older("about 5 h 20 min")]);
+    await page.evaluate(() => {
+      ({clock} = saved);
+      Object.assign(ha,{callApi:saved.callApi,callWS:saved.callWS,config:saved.config});
+      delete config.grid_frequency;
+    });
 
     // The battery sensor is optional.
     await page.evaluate(() => {
